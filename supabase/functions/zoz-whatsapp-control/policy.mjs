@@ -41,3 +41,32 @@ export function buildSafeReply(label) {
 export function canAutoSend({ enabled, emergencyStop, mode, safeToAuto, optedOut, excluded, automatedReplyAllowed, serviceWindowOpen, freeQuotaAvailable }) {
   return Boolean(enabled && !emergencyStop && mode === "safe_auto" && safeToAuto && !optedOut && !excluded && automatedReplyAllowed && serviceWindowOpen && freeQuotaAvailable);
 }
+
+/** Build a zero-cost internal triage task from a persisted inbound WhatsApp message. */
+export function buildInboundAgentTask({ ownerId, agentId, messageId, providerMessageId, conversationId, contactId, channelId, sender, text, classification, receivedAt }) {
+  return {
+    owner_id: ownerId,
+    assigned_agent_id: agentId,
+    title: "WhatsApp inbound — review and route customer request",
+    objective: "Analyze this inbound customer message, summarize intent and urgency, identify the responsible internal team, and recommend the next safe action. Do not send messages, publish, charge, change customer data, or perform external actions.",
+    expected_output: "Structured triage: intent, urgency, summary, recommended department, next action, and any owner approval required.",
+    input: {
+      source: "whatsapp_inbound",
+      source_message_id: messageId,
+      source_provider_message_id: providerMessageId,
+      conversation_id: conversationId,
+      contact_id: contactId,
+      channel_id: channelId,
+      sender_phone: sender,
+      customer_message: text,
+      classification: classification?.label || "needs_context",
+      received_at: receivedAt,
+      external_actions_allowed: false,
+      outbound_reply_requires_owner_approval: true
+    },
+    status: "queued",
+    priority: 3,
+    cost_limit: 0,
+    approval_required: false
+  };
+}

@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { classifyInboundMessage, buildSafeReply, isOptOutMessage, isWithinServiceWindow, canAutoSend } from "./policy.mjs";
+import { classifyInboundMessage, buildSafeReply, isOptOutMessage, isWithinServiceWindow, canAutoSend, buildInboundAgentTask } from "./policy.mjs";
 
-const URL = Deno.env.get("SUPABASE_URL") || "";
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const ANON = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
 const OWNER = (Deno.env.get("ZOZ_OWNER_EMAIL") || "hazemnaw48@gmail.com").toLowerCase();
@@ -22,19 +22,19 @@ const fail = (error:string,status=400) => json({ok:false,error},status);
 const clean = (v:unknown,n=2000) => String(v??"").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").trim().slice(0,n);
 const enc = (v:unknown) => encodeURIComponent(String(v??""));
 async function db(path:string, init:RequestInit={}) {
-  if(!URL||!SERVICE) throw new Error("supabase_server_not_configured");
+  if(!SUPABASE_URL||!SERVICE) throw new Error("supabase_server_not_configured");
   const h:Record<string,string>={apikey:SERVICE,"content-type":"application/json",...((init.headers||{}) as Record<string,string>)};
   if(!SERVICE.startsWith("sb_secret_")) h.authorization="Bearer "+SERVICE;
-  const r=await fetch(URL+"/rest/v1/"+path,{...init,headers:h,signal:AbortSignal.timeout(15000)});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{...init,headers:h,signal:AbortSignal.timeout(15000)});
   const d=await r.json().catch(()=>null);
   if(!r.ok) throw new Error("database_http_"+r.status);
   return d;
 }
 async function owner(req:Request) {
   const auth=req.headers.get("authorization")||"";
-  if(!/^Bearer\s+\S+$/i.test(auth)||!ANON||!URL)return null;
+  if(!/^Bearer\s+\S+$/i.test(auth)||!ANON||!SUPABASE_URL)return null;
   try{
-    const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:ANON,authorization:auth},signal:AbortSignal.timeout(10000)});
+    const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:ANON,authorization:auth},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return null;
     const u=await r.json();
     return clean(u?.email,254).toLowerCase()===OWNER&&u?.email_confirmed_at&&/^[0-9a-f-]{36}$/i.test(String(u?.id||""))?u:null;
@@ -208,14 +208,49 @@ async function inbound(c:any,m:any,profiles:any[]) {
     last_message_at:at,last_message_preview:text||"["+clean(m?.type,30)+"]"
   })});
   const conv=Array.isArray(convs)?convs[0]:null;if(!conv)throw new Error("conversation_upsert_failed");
-  const saved=await db("zoz_whatsapp_messages?on_conflict=provider_message_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
+  let saved=await db("zoz_whatsapp_messages?on_conflict=provider_message_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
     channel_id:c.id,conversation_id:conv.id,contact_id:contact.id,provider_message_id:providerId,direction:"inbound",
     message_type:clean(m?.type||"unknown",30),body:text||null,media_id:clean(m?.[String(m?.type||"")]?.id,180)||null,
     delivery_status:"received",provider_timestamp:at,metadata:{has_media:Boolean(m?.[String(m?.type||"")]?.id)}
   })});
-  if(!Array.isArray(saved)||!saved[0])return {saved:false,duplicate:true};
+  let duplicateMessage=false;
+  let storedMessage=Array.isArray(saved)?saved[0]:null;
+  if(!storedMessage){
+    duplicateMessage=true;
+    const prior=await db("zoz_whatsapp_messages?provider_message_id=eq."+enc(providerId)+"&select=id,metadata&limit=1");
+    storedMessage=Array.isArray(prior)?prior[0]:null;
+    if(!storedMessage)return {saved:false,duplicate:true};
+    if(storedMessage.metadata?.inbound_task_id)return {saved:false,duplicate:true,task_queued:true};
+  }
+  saved=[storedMessage];
   await db("zoz_whatsapp_contacts?id=eq."+enc(contact.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({last_inbound_at:at,updated_at:new Date().toISOString()})});
   const decision=classifyInboundMessage(text);
+  // Persist a triage task only after the provider message is durably stored.
+  // Message-level uniqueness above makes provider retries idempotent.
+  try {
+    // Reuse the established internal owner scope from existing company tasks.
+    const ownerRows=await db("zoz_pro_company_tasks?owner_id=eq.3361f235-cf85-4678-b7ab-87068f06c207&select=owner_id&limit=1");
+    const ownerId=Array.isArray(ownerRows)?clean(ownerRows[0]?.owner_id,64):"";
+    const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
+    const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
+    if(!/^[0-9a-f-]{36}$/i.test(ownerId))throw new Error("internal_owner_identity_unavailable");
+    const priorTasks=await db("zoz_pro_company_tasks?owner_id=eq."+enc(ownerId)+"&input->>source_provider_message_id=eq."+enc(providerId)+"&select=id,status&limit=1");
+    let taskId=Array.isArray(priorTasks)?priorTasks[0]?.id:null;
+    if(!taskId){
+      const task=buildInboundAgentTask({ownerId,agentId,messageId:saved[0].id,providerMessageId:providerId,
+        conversationId:conv.id,contactId:contact.id,channelId:c.id,sender:"+"+wa,text,
+        classification:decision,receivedAt:at});
+      const created=await db("zoz_pro_company_tasks",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(task)});
+      if(!Array.isArray(created)||!created[0]?.id)throw new Error("inbound_triage_task_insert_unverified");
+      taskId=created[0].id;
+    }
+    await db("zoz_whatsapp_messages?id=eq."+enc(saved[0].id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({
+      metadata:{...(storedMessage.metadata||{}),inbound_task_id:taskId,task_status:"queued",task_created_at:new Date().toISOString()}
+    })});
+  } catch(e) {
+    await audit(c.id,"system","inbound_task_enqueue_failed","failed",{provider_message_id:providerId,error:clean(e instanceof Error?e.message:"task_enqueue_failed",120)});
+    throw e;
+  }
   if(isOptOutMessage(text)){
     await db("zoz_whatsapp_contacts?id=eq."+enc(contact.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({opted_out:true,automated_reply_allowed:false,marketing_opt_in:false})});
     await audit(c.id,"system","contact_opted_out","succeeded",{contact:wa});
@@ -272,7 +307,7 @@ async function webhook(req:Request,raw:string) {
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS")return json({ok:true});
   const u=new URL(req.url);
-  if(req.method==="GET"&&u.searchParams.get("health")==="1")return json({ok:true,service:"zoz-whatsapp-control",server_ready:Boolean(URL&&SERVICE),owner_auth_ready:Boolean(ANON&&OWNER),meta_webhook_ready:Boolean(VERIFY&&APP_SECRET),meta_send_ready:Boolean(ACCESS&&PHONE_ID&&GRAPH_VERSION),default_mode:"draft_only",emergency_stop_default:true});
+  if(req.method==="GET"&&u.searchParams.get("health")==="1")return json({ok:true,service:"zoz-whatsapp-control",server_ready:Boolean(SUPABASE_URL&&SERVICE),owner_auth_ready:Boolean(ANON&&OWNER),meta_webhook_ready:Boolean(VERIFY&&APP_SECRET),meta_send_ready:Boolean(ACCESS&&PHONE_ID&&GRAPH_VERSION),default_mode:"draft_only",emergency_stop_default:true});
   if(req.method==="GET"&&u.searchParams.has("hub.mode")){
     if(u.searchParams.get("hub.mode")==="subscribe"&&VERIFY&&u.searchParams.get("hub.verify_token")===VERIFY&&u.searchParams.get("hub.challenge"))return new Response(u.searchParams.get("hub.challenge"),{headers:{"content-type":"text/plain"}});
     return fail("webhook_verification_failed",403);
