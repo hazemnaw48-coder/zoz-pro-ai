@@ -1,7 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { classifyInboundMessage, buildSafeReply, isOptOutMessage, isWithinServiceWindow, canAutoSend, buildInboundAgentTask } from "./policy.mjs";
 
-const URL = Deno.env.get("SUPABASE_URL") || "";
+const SUPABASE_URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const ANON = Deno.env.get("SUPABASE_PUBLISHABLE_KEY") || Deno.env.get("SUPABASE_ANON_KEY") || "";
 const OWNER = (Deno.env.get("ZOZ_OWNER_EMAIL") || "hazemnaw48@gmail.com").toLowerCase();
@@ -22,19 +22,19 @@ const fail = (error:string,status=400) => json({ok:false,error},status);
 const clean = (v:unknown,n=2000) => String(v??"").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,"").trim().slice(0,n);
 const enc = (v:unknown) => encodeURIComponent(String(v??""));
 async function db(path:string, init:RequestInit={}) {
-  if(!URL||!SERVICE) throw new Error("supabase_server_not_configured");
+  if(!SUPABASE_URL||!SERVICE) throw new Error("supabase_server_not_configured");
   const h:Record<string,string>={apikey:SERVICE,"content-type":"application/json",...((init.headers||{}) as Record<string,string>)};
   if(!SERVICE.startsWith("sb_secret_")) h.authorization="Bearer "+SERVICE;
-  const r=await fetch(URL+"/rest/v1/"+path,{...init,headers:h,signal:AbortSignal.timeout(15000)});
+  const r=await fetch(SUPABASE_URL+"/rest/v1/"+path,{...init,headers:h,signal:AbortSignal.timeout(15000)});
   const d=await r.json().catch(()=>null);
   if(!r.ok) throw new Error("database_http_"+r.status);
   return d;
 }
 async function owner(req:Request) {
   const auth=req.headers.get("authorization")||"";
-  if(!/^Bearer\s+\S+$/i.test(auth)||!ANON||!URL)return null;
+  if(!/^Bearer\s+\S+$/i.test(auth)||!ANON||!SUPABASE_URL)return null;
   try{
-    const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:ANON,authorization:auth},signal:AbortSignal.timeout(10000)});
+    const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:ANON,authorization:auth},signal:AbortSignal.timeout(10000)});
     if(!r.ok)return null;
     const u=await r.json();
     return clean(u?.email,254).toLowerCase()===OWNER&&u?.email_confirmed_at&&/^[0-9a-f-]{36}$/i.test(String(u?.id||""))?u:null;
@@ -307,7 +307,7 @@ async function webhook(req:Request,raw:string) {
 Deno.serve(async(req:Request)=>{
   if(req.method==="OPTIONS")return json({ok:true});
   const u=new URL(req.url);
-  if(req.method==="GET"&&u.searchParams.get("health")==="1")return json({ok:true,service:"zoz-whatsapp-control",server_ready:Boolean(URL&&SERVICE),owner_auth_ready:Boolean(ANON&&OWNER),meta_webhook_ready:Boolean(VERIFY&&APP_SECRET),meta_send_ready:Boolean(ACCESS&&PHONE_ID&&GRAPH_VERSION),default_mode:"draft_only",emergency_stop_default:true});
+  if(req.method==="GET"&&u.searchParams.get("health")==="1")return json({ok:true,service:"zoz-whatsapp-control",server_ready:Boolean(SUPABASE_URL&&SERVICE),owner_auth_ready:Boolean(ANON&&OWNER),meta_webhook_ready:Boolean(VERIFY&&APP_SECRET),meta_send_ready:Boolean(ACCESS&&PHONE_ID&&GRAPH_VERSION),default_mode:"draft_only",emergency_stop_default:true});
   if(req.method==="GET"&&u.searchParams.has("hub.mode")){
     if(u.searchParams.get("hub.mode")==="subscribe"&&VERIFY&&u.searchParams.get("hub.verify_token")===VERIFY&&u.searchParams.get("hub.challenge"))return new Response(u.searchParams.get("hub.challenge"),{headers:{"content-type":"text/plain"}});
     return fail("webhook_verification_failed",403);
