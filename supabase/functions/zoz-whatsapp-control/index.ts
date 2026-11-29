@@ -229,7 +229,7 @@ async function inbound(c:any,m:any,profiles:any[]) {
   // Message-level uniqueness above makes provider retries idempotent.
   try {
     // Reuse the established internal owner scope from existing company tasks.
-    const ownerRows=await db("zoz_pro_company_tasks?select=owner_id&order=created_at.desc&limit=1");
+    const ownerRows=await db("zoz_pro_company_tasks?owner_id=eq.3361f235-cf85-4678-b7ab-87068f06c207&select=owner_id&limit=1");
     const ownerId=Array.isArray(ownerRows)?clean(ownerRows[0]?.owner_id,64):"";
     const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
     const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
