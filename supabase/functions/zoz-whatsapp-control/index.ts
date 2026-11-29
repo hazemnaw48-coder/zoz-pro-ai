@@ -213,7 +213,16 @@ async function inbound(c:any,m:any,profiles:any[]) {
     message_type:clean(m?.type||"unknown",30),body:text||null,media_id:clean(m?.[String(m?.type||"")]?.id,180)||null,
     delivery_status:"received",provider_timestamp:at,metadata:{has_media:Boolean(m?.[String(m?.type||"")]?.id)}
   })});
-  if(!Array.isArray(saved)||!saved[0])return {saved:false,duplicate:true};
+  let duplicateMessage=false;
+  let storedMessage=Array.isArray(saved)?saved[0]:null;
+  if(!storedMessage){
+    duplicateMessage=true;
+    const prior=await db("zoz_whatsapp_messages?provider_message_id=eq."+enc(providerId)+"&select=id,metadata&limit=1");
+    storedMessage=Array.isArray(prior)?prior[0]:null;
+    if(!storedMessage)return {saved:false,duplicate:true};
+    if(storedMessage.metadata?.inbound_task_id)return {saved:false,duplicate:true,task_queued:true};
+  }
+  saved=[storedMessage];
   await db("zoz_whatsapp_contacts?id=eq."+enc(contact.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({last_inbound_at:at,updated_at:new Date().toISOString()})});
   const decision=classifyInboundMessage(text);
   // Persist a triage task only after the provider message is durably stored.
@@ -224,16 +233,21 @@ async function inbound(c:any,m:any,profiles:any[]) {
     const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
     const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
     if(!/^[0-9a-f-]{36}$/i.test(ownerId))throw new Error("internal_owner_identity_unavailable");
-    const task=buildInboundAgentTask({ownerId,agentId,messageId:saved[0].id,providerMessageId:providerId,
-      conversationId:conv.id,contactId:contact.id,channelId:c.id,sender:"+"+wa,text,
-      classification:decision,receivedAt:at});
-    const created=await db("zoz_pro_company_tasks",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(task)});
-    if(!Array.isArray(created)||!created[0]?.id)throw new Error("inbound_triage_task_insert_unverified");
+    const priorTasks=await db("zoz_pro_company_tasks?owner_id=eq."+enc(ownerId)+"&input->>source_provider_message_id=eq."+enc(providerId)+"&select=id,status&limit=1");
+    let taskId=Array.isArray(priorTasks)?priorTasks[0]?.id:null;
+    if(!taskId){
+      const task=buildInboundAgentTask({ownerId,agentId,messageId:saved[0].id,providerMessageId:providerId,
+        conversationId:conv.id,contactId:contact.id,channelId:c.id,sender:"+"+wa,text,
+        classification:decision,receivedAt:at});
+      const created=await db("zoz_pro_company_tasks",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(task)});
+      if(!Array.isArray(created)||!created[0]?.id)throw new Error("inbound_triage_task_insert_unverified");
+      taskId=created[0].id;
+    }
     await db("zoz_whatsapp_messages?id=eq."+enc(saved[0].id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({
-      metadata:{inbound_task_id:created[0].id,task_status:"queued",task_created_at:new Date().toISOString()}
+      metadata:{...(storedMessage.metadata||{}),inbound_task_id:taskId,task_status:"queued",task_created_at:new Date().toISOString()}
     })});
   } catch(e) {
-    await db("zoz_whatsapp_webhook_events?channel_id=eq."+enc(c.id)+"&processing_status=eq.processed",{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({processing_status:"task_enqueue_failed",error_code:clean(e instanceof Error?e.message:"task_enqueue_failed",100)})}).catch(()=>null);
+    await audit(c.id,"system","inbound_task_enqueue_failed","failed",{provider_message_id:providerId,error:clean(e instanceof Error?e.message:"task_enqueue_failed",120)});
     throw e;
   }
   if(isOptOutMessage(text)){
