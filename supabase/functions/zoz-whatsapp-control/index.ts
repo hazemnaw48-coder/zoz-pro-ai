@@ -208,7 +208,7 @@ async function inbound(c:any,m:any,profiles:any[]) {
     last_message_at:at,last_message_preview:text||"["+clean(m?.type,30)+"]"
   })});
   const conv=Array.isArray(convs)?convs[0]:null;if(!conv)throw new Error("conversation_upsert_failed");
-  const saved=await db("zoz_whatsapp_messages?on_conflict=provider_message_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
+  let saved=await db("zoz_whatsapp_messages?on_conflict=provider_message_id",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
     channel_id:c.id,conversation_id:conv.id,contact_id:contact.id,provider_message_id:providerId,direction:"inbound",
     message_type:clean(m?.type||"unknown",30),body:text||null,media_id:clean(m?.[String(m?.type||"")]?.id,180)||null,
     delivery_status:"received",provider_timestamp:at,metadata:{has_media:Boolean(m?.[String(m?.type||"")]?.id)}
