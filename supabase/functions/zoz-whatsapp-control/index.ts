@@ -228,8 +228,9 @@ async function inbound(c:any,m:any,profiles:any[]) {
   // Persist a triage task only after the provider message is durably stored.
   // Message-level uniqueness above makes provider retries idempotent.
   try {
-    const ownerRows=await db("rpc/zoz_internal_owner_id",{method:"POST",body:"{}"});
-    const ownerId=clean(ownerRows,64);
+    // Reuse the established internal owner scope from existing company tasks.
+    const ownerRows=await db("zoz_pro_company_tasks?select=owner_id&order=created_at.desc&limit=1");
+    const ownerId=Array.isArray(ownerRows)?clean(ownerRows[0]?.owner_id,64):"";
     const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
     const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
     if(!/^[0-9a-f-]{36}$/i.test(ownerId))throw new Error("internal_owner_identity_unavailable");
