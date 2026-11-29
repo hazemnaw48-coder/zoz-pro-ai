@@ -1,5 +1,5 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
-import { classifyInboundMessage, buildSafeReply, isOptOutMessage, isWithinServiceWindow, canAutoSend } from "./policy.mjs";
+import { classifyInboundMessage, buildSafeReply, isOptOutMessage, isWithinServiceWindow, canAutoSend, buildInboundAgentTask } from "./policy.mjs";
 
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -216,6 +216,26 @@ async function inbound(c:any,m:any,profiles:any[]) {
   if(!Array.isArray(saved)||!saved[0])return {saved:false,duplicate:true};
   await db("zoz_whatsapp_contacts?id=eq."+enc(contact.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({last_inbound_at:at,updated_at:new Date().toISOString()})});
   const decision=classifyInboundMessage(text);
+  // Persist a triage task only after the provider message is durably stored.
+  // Message-level uniqueness above makes provider retries idempotent.
+  try {
+    const ownerRows=await db("rpc/zoz_internal_owner_id",{method:"POST",body:"{}"});
+    const ownerId=clean(ownerRows,64);
+    const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
+    const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
+    if(!/^[0-9a-f-]{36}$/i.test(ownerId))throw new Error("internal_owner_identity_unavailable");
+    const task=buildInboundAgentTask({ownerId,agentId,messageId:saved[0].id,providerMessageId:providerId,
+      conversationId:conv.id,contactId:contact.id,channelId:c.id,sender:"+"+wa,text,
+      classification:decision,receivedAt:at});
+    const created=await db("zoz_pro_company_tasks",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(task)});
+    if(!Array.isArray(created)||!created[0]?.id)throw new Error("inbound_triage_task_insert_unverified");
+    await db("zoz_whatsapp_messages?id=eq."+enc(saved[0].id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({
+      metadata:{inbound_task_id:created[0].id,task_status:"queued",task_created_at:new Date().toISOString()}
+    })});
+  } catch(e) {
+    await db("zoz_whatsapp_webhook_events?channel_id=eq."+enc(c.id)+"&processing_status=eq.processed",{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({processing_status:"task_enqueue_failed",error_code:clean(e instanceof Error?e.message:"task_enqueue_failed",100)})}).catch(()=>null);
+    throw e;
+  }
   if(isOptOutMessage(text)){
     await db("zoz_whatsapp_contacts?id=eq."+enc(contact.id),{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({opted_out:true,automated_reply_allowed:false,marketing_opt_in:false})});
     await audit(c.id,"system","contact_opted_out","succeeded",{contact:wa});
