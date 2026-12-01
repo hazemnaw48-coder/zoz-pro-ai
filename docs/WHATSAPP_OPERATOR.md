@@ -21,14 +21,14 @@ Arabic, generated from job state only. Success wording ("تم التحقق") exi
 
 ## Executors (real, safe kinds only)
 Available: run_tests, status, report, followup, read (README.md and docs/*.md only), build_branch (LOCAL branch from HEAD in a temp worktree + `npm run build`; writes no code, never pushes), preview (boots the app as a LOCAL process and probes /api/health and /; not a deployed Preview).
-Unavailable (fails explicitly with `executor_unavailable`): analyze, until the host has GEMINI_API_KEY and GEMINI_MODEL (code path tested with an injected fetch only, NOT tested against Google; sends only the README/docs file named in the command).
+analyze: built-in STATIC analysis (syntax check of up to 400 JS files, risky-pattern and secret-shape scan reporting locations only, never values). Optional model analysis of one README/docs file only when the host has GEMINI_API_KEY and GEMINI_MODEL (injected-fetch test only, NOT tested against Google).
 Not existing at all: any executor that writes code or pushes (no coding agent, no push credential on the operator), any deployed Preview. Sensitive kinds have no executors.
 
 ## Panel
 `public/operator.html` (read-only; no approve buttons, approval CODE never exposed) over bearer-only endpoints: /operator/jobs, /operator/jobs/J-xxxx, /operator/queue, /operator/agents, /operator/approvals, /operator/outbox, /operator/status.
 
 ## Postgres
-`docs/operator/proposed_migration_zoz_operator_jobs.sql` applied and tested on a real Postgres engine (PGlite, in-process) in `test/operator-pg.test.js`: RLS on/no policies, idempotency unique, state and evidence CHECKs, claim function. NOT tested: true multi-connection SKIP LOCKED races, a Supabase project, and there is no runtime Postgres adapter yet (the running store is the file store).
+`docs/operator/proposed_migration_zoz_operator_jobs.sql` applied and tested on a real Postgres engine (PGlite, a devDependency; fresh in-memory database per test) in `test/operator-pg.test.js`: RLS on/no policies, idempotency unique, state and evidence CHECKs, claim function. NOT tested: true multi-connection SKIP LOCKED races, a Supabase project, and there is no runtime Postgres adapter yet (the running store is the file store).
 
 ## Outbound adapters
 MOCK_ADAPTER_NOT_WHATSAPP (default) vs META_CLOUD_API (only if the owner configures credentials; request shape tested with a fake fetch, NOT tested against Meta).

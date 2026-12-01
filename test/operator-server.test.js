@@ -45,7 +45,7 @@ test("server mount: auth, signature, owner identity, replay, approval, e2e with 
     st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
     assert.equal(st.health.counts.succeeded, 1, "one job despite replay");
     assert.equal(st.outboundAdapter, "MOCK_ADAPTER_NOT_WHATSAPP");
-    assert.deepEqual(Object.keys(st.unavailableExecutors), ["analyze"]);
+    assert.deepEqual(Object.keys(st.unavailableExecutors), []);
     // sensitive stays unexecuted
     const m = body("merge PR 92", "wamid.M1");
     await wh(m, sign(m));
@@ -82,7 +82,8 @@ test("panel endpoints: bearer-only, real job data, approval CODE never exposed, 
     const q = await (await fetch(base + "/operator/queue", { headers: bearer })).json();
     assert.equal(typeof q.due, "number");
     const ag = await (await fetch(base + "/operator/agents", { headers: bearer })).json();
-    assert.deepEqual(ag.executors.filter((e) => !e.available).map((e) => e.kind), ["analyze"]);
+    assert.deepEqual(ag.executors.filter((e) => !e.available).map((e) => e.kind), []);
+    assert.match(ag.executors.find((e) => e.kind === "analyze").limit, /STATIC analysis/);
     assert.ok(ag.executors.find((e) => e.kind === "preview").limit.includes("LOCAL"));
     assert.equal((await fetch(base + "/operator/jobs/J-9999", { headers: bearer })).status, 404);
     const ob = await (await fetch(base + "/operator/outbox", { headers: bearer })).json();

@@ -1,14 +1,14 @@
 // Verifies docs/operator/proposed_migration_zoz_operator_jobs.sql against a REAL Postgres engine (PGlite, in-process WASM).
-// PGlite is not a repo dependency: set PGLITE_PATH to its dist/index.js. Without it these tests skip (reported as skipped).
+// PGlite is a devDependency (`npm install`). If it is not installed these tests skip and say so; they never pass silently.
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 
-const PATHS = [process.env.PGLITE_PATH, "/tmp/pgl/node_modules/@electric-sql/pglite/dist/index.js"].filter(Boolean);
+const PATHS = ["@electric-sql/pglite", process.env.PGLITE_PATH].filter(Boolean);
 let PGlite = null;
 for (const p of PATHS) { try { ({ PGlite } = await import(p)); break; } catch {} }
 const sql = fs.readFileSync(new URL("../docs/operator/proposed_migration_zoz_operator_jobs.sql", import.meta.url), "utf8");
-const opts = { skip: PGlite ? false : "PGlite not available (set PGLITE_PATH)" };
+const opts = { skip: PGlite ? false : "PGlite not installed: run npm install (devDependency @electric-sql/pglite)" };
 const ins = (db, id, extra = {}) => db.query(
   "insert into zoz_operator_jobs (id, tenant_id, idempotency_key, text, klass, kind, state, next_run_at, result) values ($1,'t',$2,'run tests','safe','run_tests',$3,$4,$5) returning id",
   [id, extra.idem ?? id, extra.state ?? "queued", extra.next ?? new Date(Date.now() - 1000).toISOString(), extra.result ?? null]);

@@ -8,14 +8,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-// Kinds that cannot run in this environment, with the exact missing resource. Computed from env.
-export function describeUnavailable(env = process.env) {
-  const out = {};
-  if (!env.GEMINI_API_KEY || !env.GEMINI_MODEL) out.analyze = "needs GEMINI_API_KEY and GEMINI_MODEL in the operator host env (the owner's free-tier key is in his vault, not connected to the operator); not tested against Google";
-  return out;
-}
+// Kinds that cannot run in this environment, with the exact missing resource. Currently none: analyze always has the
+// built-in static analysis; the optional model analysis needs GEMINI_API_KEY + GEMINI_MODEL (see LIMITS.analyze).
+export function describeUnavailable(env = process.env) { return {}; }
+export const modelAnalysisConfigured = (env) => Boolean(env.GEMINI_API_KEY && env.GEMINI_MODEL);
 // Limits that are true even when the executor runs (reported with evidence, never hidden).
 export const LIMITS = {
+  analyze: "built-in STATIC analysis (syntax check + risky-pattern and secret-shape scan, locations only); model-based analysis of a README/docs file needs GEMINI_API_KEY + GEMINI_MODEL on the host and is not tested against Google",
   build_branch: "creates and builds a LOCAL branch from HEAD in a temp worktree; it writes no code (no coding agent) and does not push (no push credential on the operator)",
   preview: "boots the app as a LOCAL process and checks it responds; it is not a deployed Vercel/Cloudflare Preview (no deploy target authorised)",
 };
@@ -125,11 +124,40 @@ export function createSafeExecutors({ repoRoot, store, testTimeoutMs = 120_000, 
       return { ok: true, evidence: [`local preview process: GET /api/health 200, GET / 200`, `limits: ${LIMITS.preview}`] };
     } finally { child.kill("SIGKILL"); fs.rmSync(data, { recursive: true, force: true }); }
   };
-  // analyze: only when the owner gives the host a Gemini key + model. Sends ONLY the README/docs file named in the command.
-  if (!UNAVAILABLE.analyze) executors.analyze = async (job, { signal }) => {
+  // analyze: (1) static analysis, always available, real; (2) model analysis of one README/docs file when the host has Gemini env.
+  const SKIP = new Set(["node_modules", ".git", "dist", "build", "outputs", "uploads", "android", "ffmpeg-wasm", "_site"]);
+  const walk = (dir, out = []) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (SKIP.has(e.name) || e.isSymbolicLink()) continue;
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) walk(p, out); else if (/\.(m?js)$/.test(e.name)) out.push(p);
+      if (out.length >= 400) break;
+    }
+    return out;
+  };
+  const RISK = [["child_process exec()", /\bexec\(|\bexecSync\(/], ["eval/new Function", /\beval\(|new Function\(/], ["secret-shaped literal", /(sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)/]];
+  async function staticAnalysis(signal) {
+    const files = walk(root).filter((f) => !f.endsWith(path.join("src", "operator", "executors.js")));
+    const bad = [], risky = new Map();
+    for (const f of files) {
+      if (signal.aborted) return { ok: false, error: "aborted" };
+      const rel = path.relative(root, f);
+      if ((await sh(process.execPath, ["--check", f], { timeout: 15_000 })).code !== 0) bad.push(rel);
+      const lines = fs.readFileSync(f, "utf8").split("\n");
+      lines.forEach((ln, n) => { for (const [name, re] of RISK) if (re.test(ln)) { const k = `${name}`; (risky.get(k) ?? risky.set(k, []).get(k)).push(`${rel}:${n + 1}`); } });
+    }
+    if (!files.length) return { ok: false, retryable: false, error: "no_js_files_found" };
+    const ev = [`static analysis of ${files.length} JS files (cap 400): ${bad.length} syntax errors${bad.length ? " in " + bad.slice(0, 5).join(", ") : ""}`];
+    for (const [k, locs] of risky) ev.push(`${k}: ${locs.length} locations (first: ${locs.slice(0, 3).join(", ")})`);
+    if (!risky.size) ev.push("no risky patterns or secret-shaped literals matched");
+    ev.push(`limits: ${LIMITS.analyze}`);
+    return { ok: true, evidence: ev };
+  }
+  executors.analyze = async (job, { signal }) => {
     const rel = /\b(README\.md|docs\/[\w./-]+\.md)\b/.exec(job.text)?.[0];
-    const abs = rel ? within(rel) : null;
-    if (!abs || !fs.existsSync(abs)) return { ok: false, retryable: false, error: "analyze_needs_README_or_docs_md_path_in_command" };
+    if (!rel || !modelAnalysisConfigured(env)) return await staticAnalysis(signal);
+    const abs = within(rel);
+    if (!abs || !fs.existsSync(abs)) return { ok: false, retryable: false, error: "analyze_file_not_found" };
     const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`, {
       method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, signal,
       body: JSON.stringify({ contents: [{ parts: [{ text: `Summarise the risks and gaps in this document in 5 bullets.\n\n${fs.readFileSync(abs, "utf8").slice(0, 20000)}` }] }] }),

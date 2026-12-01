@@ -124,27 +124,34 @@ test("real executors: status/report/followup/read work; read refuses paths outsi
   await x.op.drain(() => T0 + 1000);
   const st = ids.map((id) => x.store.get(id).state);
   assert.deepEqual(st, ["succeeded", "succeeded", "succeeded", "failed", "failed", "succeeded"]);
-  assert.match(x.store.get(ids[0]).result.evidence.join(" "), /executors unavailable: analyze/);
+  assert.match(x.store.get(ids[0]).result.evidence.join(" "), /executors unavailable: none/);
   assert.match(x.store.get(ids[2]).result.evidence.join(" "), /Title/);
 });
 
-test("analyze is unavailable without Gemini env and fails explicitly (no mock); works through injected fetch when configured", async () => {
-  const x = boot(path.join(tmp(), "s.json"), { repo: fixtureRepo() });
-  assert.match(describeUnavailable({}).analyze, /GEMINI_API_KEY/);
-  const j = x.store.get((await x.post("analyze docs/X.md", "ua")).body.results[0].jobId);
+test("analyze: real static analysis by default (finds exec, secret shapes by location only, syntax errors); model path only with Gemini env", async () => {
+  const repo = fixtureRepo();
+  fs.mkdirSync(path.join(repo, "src"));
+  fs.writeFileSync(path.join(repo, "src", "ok.js"), 'import cp from "node:child_process"; cp.exec("ls " + process.argv[2]);\nconst k = "ghp_' + "a".repeat(36) + '";\n');
+  fs.writeFileSync(path.join(repo, "src", "broken.js"), "const = ;");
+  const x = boot(path.join(tmp(), "s.json"), { repo });
+  const j = x.store.get((await x.post("analyze the repo", "ua")).body.results[0].jobId);
   await x.op.runOnce(T0 + 1000);
-  assert.equal(j.state, "failed");
-  assert.match(j.error, /^executor_unavailable/);
-  const repo = fixtureRepo(); let seen;
-  const store = openFileJobStore(path.join(tmp(), "s2.json"));
-  const ex = createSafeExecutors({ repoRoot: repo, store, env: { GEMINI_API_KEY: "TEST", GEMINI_MODEL: "test-model" },
+  assert.equal(j.state, "succeeded");
+  const ev = j.result.evidence.join("\n");
+  assert.match(ev, /3 JS files.*1 syntax errors in src\/broken\.js/);
+  assert.match(ev, /child_process exec\(\): 1 locations \(first: src\/ok\.js:1\)/);
+  assert.match(ev, /secret-shaped literal: 1 locations \(first: src\/ok\.js:2\)/);
+  assert.ok(!ev.includes("ghp_"), "secret value is never echoed");
+  assert.deepEqual(describeUnavailable({}), {});
+  const store = openFileJobStore(path.join(tmp(), "s2.json")); let seen;
+  const ex = createSafeExecutors({ repoRoot: fixtureRepo(), store, env: { GEMINI_API_KEY: "TEST", GEMINI_MODEL: "test-model" },
     fetchImpl: async (u, o) => { seen = { u, o }; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "- risk one" }] } }] }) }; } });
   const r = await ex.analyze({ text: "analyze docs/X.md" }, { signal: new AbortController().signal });
-  assert.equal(r.ok, true);
   assert.match(r.evidence[0], /unverified model text/);
   assert.match(seen.u, /models\/test-model:generateContent/);
   assert.ok(!seen.u.includes("TEST"), "key is not in the URL");
-  assert.equal((await ex.analyze({ text: "analyze ../../etc/passwd" }, { signal: new AbortController().signal })).ok, false);
+  assert.equal((await ex.analyze({ text: "analyze ../../etc/passwd" }, { signal: new AbortController().signal })).ok, true, "unsafe path falls to static analysis, nothing sent to the model");
+  assert.equal(seen.o.body.includes("passwd"), false);
 });
 
 function gitFixture() {
