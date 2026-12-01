@@ -8,6 +8,7 @@ import { formatJobMessage } from "./format.js";
 import { createRouter } from "./router.js";
 
 const DAY = 86_400_000;
+const OUT_MAX_ATTEMPTS = 4, OUT_BACKOFF_MS = [0, 30_000, 120_000, 600_000];
 const APPROVAL_TTL_MS = 30 * 60_000;
 
 export function verifyMetaSignature(rawBody, signatureHeader, appSecret) {
@@ -46,7 +47,7 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
   async function say(job, now, textOverride, evType = "outbound") {
     const text = textOverride ?? formatJobMessage(job, { now });
     const ownerPhone = tenant.getOwnerSession(now)?.phone;
-    const entry = { at: now, jobId: job?.id ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null, adapter: sender?.label ?? "none" };
+    const entry = { at: now, jobId: job?.id ?? null, correlationId: job?.idempotencyKey ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null, adapter: sender?.label ?? "none", attempts: 0, nextAttemptAt: null };
     store.pushOutbox(entry);
     const ev = store.event(evType, { jobId: entry.jobId, adapter: entry.adapter });
     await deliver(entry, ownerPhone, now);
@@ -60,11 +61,36 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     if (!ownerPhone) { entry.error = "no_owner_session"; return; }
     if (store.meta.lastOwnerInboundAt == null || now - store.meta.lastOwnerInboundAt >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return; }
     if (!sender) { entry.error = "sender_not_configured"; return; }
+    entry.attempts = (entry.attempts ?? 0) + 1;
     try {
       const r = await sender({ to: ownerPhone, text: entry.text });
-      if (r?.ok && r.providerMessageId) { entry.status = "sent"; entry.providerMessageId = r.providerMessageId; }
-      else { entry.status = "failed"; entry.error = r?.error ?? "send_unverified"; }
-    } catch (e) { entry.status = "failed"; entry.error = String(e?.message ?? e).slice(0, 120); }
+      if (r?.ok && r.providerMessageId) { entry.status = "sent"; entry.providerMessageId = r.providerMessageId; entry.error = null; entry.nextAttemptAt = null; entry.sentAt = now; return; }
+      entry.error = r?.error ?? "send_unverified";
+    } catch (e) { entry.error = String(e?.message ?? e).slice(0, 120); }
+    // Outbound retry with backoff, then dead-letter. A failed send never disappears and never retries forever.
+    if (entry.attempts >= OUT_MAX_ATTEMPTS) { entry.status = "dead_letter"; entry.nextAttemptAt = null; store.event("outbox_dead_letter", { jobId: entry.jobId, attempts: entry.attempts }); }
+    else { entry.status = "failed"; entry.nextAttemptAt = now + OUT_BACKOFF_MS[Math.min(entry.attempts, OUT_BACKOFF_MS.length - 1)]; }
+  }
+  // Re-send due failed outbox entries (called from the worker tick). Only to the verified owner session; honours kill switch and the 24 h window.
+  async function retryOutbox(now) {
+    let n = 0;
+    for (const e of store.outbox) {
+      if (e.status !== "failed" || (e.nextAttemptAt ?? 0) > now) continue;
+      const ownerPhone = tenant.getOwnerSession(now)?.phone;
+      await deliver(e, ownerPhone, now); n++; store.event("outbox_retry", { jobId: e.jobId, attempts: e.attempts, status: e.status });
+    }
+    if (n) store.touch();
+    return n;
+  }
+  // Delivery receipts from Meta statuses, correlated by provider message id.
+  function applyDeliveryStatus(providerMessageId, status, now) {
+    const e = store.outbox.find((o) => o.providerMessageId === providerMessageId);
+    if (!e) return { matched: false };
+    const rank = { sent: 1, delivered: 2, read: 3 };
+    if (status === "failed") { e.deliveryStatus = "failed"; if (e.status === "sent") { e.status = "failed"; e.error = "provider_reported_failed"; e.nextAttemptAt = now; } }
+    else if ((rank[status] ?? 0) > (rank[e.deliveryStatus] ?? 0)) e.deliveryStatus = status;
+    store.event("delivery_receipt", { jobId: e.jobId, dstatus: e.deliveryStatus }); store.touch();
+    return { matched: true, jobId: e.jobId, deliveryStatus: e.deliveryStatus };
   }
   // Automatic follow-up from an authorised reader (bearer-gated in mount.js). Goes only to the verified owner session.
   async function followup(jobId, text, now = Date.now()) {
@@ -151,7 +177,8 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
   async function runOnce(now) {
     store.heartbeat(workerId, now);
     for (const j of store.sweep(now)) await say(j, now);
-    if (store.fatal) return null;   // durable store lost single-writer ownership or failed: claim nothing
+    if (store.fatal) return null;
+    if (!killed.externalComms(store)) await retryOutbox(now);   // durable store lost single-writer ownership or failed: claim nothing
     if (killed.execution(store)) return null;   // kill switch (all): nothing is claimed, jobs stay queued and durable
     let job = null;
     for (let i = 0; i < 50; i++) {   // a held job (killed agent) is put back and must not block the jobs behind it
@@ -192,7 +219,7 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     for (let i = 0; i < maxSteps; i++) if (!(await runOnce(clock()))) break;
   }
 
-  const router = createRouter({ store, cfg: { tenantId: tenant.tenantId, phoneNumberId: tenant.phoneNumberId, supportPhones: tenant.supportPhones ?? [], isOwner: (from, now) => senderVerified(from, now) }, handleOwnerMessage: (m, now) => handleMessage(m, now) });
+  const router = createRouter({ store, cfg: { onStatus: (id, st, now) => applyDeliveryStatus(id, st, now), tenantId: tenant.tenantId, phoneNumberId: tenant.phoneNumberId, supportPhones: tenant.supportPhones ?? [], isOwner: (from, now) => senderVerified(from, now) }, handleOwnerMessage: (m, now) => handleMessage(m, now) });
 
   async function handleWebhook({ rawBody, headers = {}, now = Date.now() }) {
     const sig = headers["x-hub-signature-256"];
@@ -228,5 +255,5 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     return { status: 403, body: "forbidden" };
   }
 
-  return { store, outbox, followup, router, handleWebhook, handleIngest, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
+  return { store, outbox, followup, router, retryOutbox, applyDeliveryStatus, handleWebhook, handleIngest, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
 }

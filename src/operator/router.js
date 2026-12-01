@@ -68,7 +68,8 @@ export function createRouter({ store, cfg, handleOwnerMessage }) {
     }
     if (route === "owner_command") { bump(route, "received"); return { route, ...(await handleOwnerMessage(ev, now)) }; }
     bump(route, "received");
-    record(route, ev, now, route === "delivery_status" ? { status: ev.status } : { disposition: "owner_review_needed" });
+    const rcpt = route === "delivery_status" ? cfg.onStatus?.(ev.id, ev.status, now) : null;   // correlate to our own outbox entry
+    record(route, ev, now, route === "delivery_status" ? { status: ev.status, matched: Boolean(rcpt?.matched) } : { disposition: "owner_review_needed" });
     if (route === "customer" || route === "support") { store.log?.({ at: now, ev: "rejected_sender", key, route }); return { route, recorded: true, rejected: "unverified_sender" }; }
     return { route, recorded: true };   // by construction: no job, no approval, no reply for these routes
   }

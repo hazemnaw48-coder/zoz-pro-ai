@@ -104,7 +104,7 @@ export async function handleOperatorRequest(req, res, url) {
     if (r.status === 200 && !workerLoopOn) await op.drain(() => Date.now());
     return json(res, r.status, r.body);
   }
-  const view = (j) => ({ id: j.id, assignee: j.assignee ?? null, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
+  const view = (j) => ({ id: j.id, correlationId: j.idempotencyKey ?? null, assignee: j.assignee ?? null, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
     error: j.error, evidence: j.result?.evidence ?? [], createdAt: j.createdAt, updatedAt: j.updatedAt, nextRunAt: j.nextRunAt, leaseExpiresAt: j.leaseExpiresAt,
     approval: j.approval ? { status: j.approval.status, expiresAt: j.approval.expiresAt } : null }); // approval CODE is never exposed here
   if (url.pathname.startsWith("/operator/") && req.method === "GET") {
@@ -153,7 +153,7 @@ export async function handleOperatorRequest(req, res, url) {
       if (t && url.searchParams.get("format") === "ndjson") { if (!b.tables[t] || !Array.isArray(b.tables[t])) return json(res, 400, { error: "unknown_table" }); res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" }); return res.end(toNdjson(b, t)); }
       return json(res, 200, b);
     }
-    if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
+    if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, correlationId: o.correlationId ?? null, attempts: o.attempts ?? 0, nextAttemptAt: o.nextAttemptAt ?? null, deliveryStatus: o.deliveryStatus ?? null, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
   if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname.startsWith("/operator/notifications/") || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
     if (!isAuthorized(req)) return sendUnauthorized(res);
