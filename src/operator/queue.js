@@ -20,10 +20,30 @@ export class JobStore {
     this.byIdem = new Map();
     this.workers = new Map();
     this.audit = [];
+    this.processed = new Set();
+    this.outbox = [];
+    this.meta = {};
+    this.onChange = null;
     this.opts = { maxAttempts, timeoutMs, backoffBaseMs, staleWorkerMs };
     this.seq = 0;
   }
-  log(entry) { this.audit.push(entry); }
+  touch() { if (this.onChange) this.onChange(this); }
+  log(entry) { this.audit.push(entry); if (this.audit.length > 2000) this.audit.splice(0, this.audit.length - 2000); this.touch(); }
+  isProcessed(key) { return this.processed.has(key); }
+  markProcessed(key) { this.processed.add(key); if (this.processed.size > 50_000) this.processed.delete(this.processed.values().next().value); this.touch(); }
+  pushOutbox(entry) { this.outbox.push(entry); if (this.outbox.length > 500) this.outbox.shift(); this.touch(); }
+  snapshot() {
+    return { version: 1, seq: this.seq, jobs: [...this.jobs.values()], workers: [...this.workers], audit: this.audit,
+      processed: [...this.processed], outbox: this.outbox, meta: this.meta };
+  }
+  restore(s) {
+    if (!s || s.version !== 1) throw new Error("unsupported_snapshot");
+    this.seq = s.seq; this.jobs = new Map(s.jobs.map((j) => [j.id, j]));
+    this.byIdem = new Map(s.jobs.filter((j) => j.idempotencyKey).map((j) => [j.idempotencyKey, j.id]));
+    this.workers = new Map(s.workers); this.audit = s.audit; this.processed = new Set(s.processed);
+    this.outbox = s.outbox; this.meta = s.meta ?? {};
+    return this;
+  }
   findByIdempotency(key) { const id = this.byIdem.get(key); return id ? this.jobs.get(id) : null; }
   create({ tenantId, idempotencyKey, text, klass, kind, kinds, state, now }) {
     if (idempotencyKey && this.byIdem.has(idempotencyKey)) return { job: this.findByIdempotency(idempotencyKey), duplicate: true };
@@ -36,6 +56,7 @@ export class JobStore {
     };
     this.jobs.set(id, job);
     if (idempotencyKey) this.byIdem.set(idempotencyKey, id);
+    this.touch();
     return { job, duplicate: false };
   }
   get(id) { return this.jobs.get(id) ?? null; }
@@ -43,11 +64,13 @@ export class JobStore {
   setState(job, state, now, extra = {}) {
     Object.assign(job, extra, { state, updatedAt: now });
     job.history.push({ at: now, state, ...(extra.error ? { error: extra.error } : {}) });
+    this.touch();
     return job;
   }
   heartbeat(workerId, now) {
     this.workers.set(workerId, now);
     for (const j of this.jobs.values()) if (j.state === "running" && j.workerId === workerId) j.leaseExpiresAt = now + j.timeoutMs;
+    this.touch();
   }
   health(now) {
     const beats = [...this.workers.values()];

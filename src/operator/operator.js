@@ -39,22 +39,22 @@ export function extractMessages(payload) {
  * sender: async ({ to, text }) => ({ ok, providerMessageId?, error? })   (absent => nothing is sent)
  */
 export function createOperator({ tenant, executors = {}, sender = null, store = new JobStore(), workerId = "operator-worker-1" }) {
-  const outbox = [];
-  const lastOwnerInboundAt = { value: null };
+  const outbox = store.outbox;
 
   async function say(job, now, textOverride) {
     const text = textOverride ?? formatJobMessage(job, { now });
     const ownerPhone = tenant.getOwnerSession(now)?.phone;
-    const entry = { at: now, jobId: job?.id ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null };
-    outbox.push(entry);
+    const entry = { at: now, jobId: job?.id ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null, adapter: sender?.label ?? "none" };
+    store.pushOutbox(entry);
     if (!ownerPhone) { entry.error = "no_owner_session"; return entry; }
-    if (lastOwnerInboundAt.value === null || now - lastOwnerInboundAt.value >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return entry; }
+    if (store.meta.lastOwnerInboundAt == null || now - store.meta.lastOwnerInboundAt >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return entry; }
     if (!sender) { entry.error = "sender_not_configured"; return entry; }
     try {
       const r = await sender({ to: ownerPhone, text });
       if (r?.ok && r.providerMessageId) { entry.status = "sent"; entry.providerMessageId = r.providerMessageId; }
       else { entry.status = "failed"; entry.error = r?.error ?? "send_unverified"; }
     } catch (e) { entry.status = "failed"; entry.error = String(e?.message ?? e).slice(0, 120); }
+    store.touch();
     return entry;
   }
 
@@ -69,22 +69,22 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     if (m.phoneNumberId !== tenant.phoneNumberId) { store.log({ at: now, ev: "ignored_other_number" }); return { ignored: "other_number" }; }
     if (!m.id) return { ignored: "no_id" };
     const dedupeKey = `${tenant.tenantId}:${m.id}`;
-    if (store.findByIdempotency(dedupeKey) || store.audit.some((a) => a.ev === "processed" && a.key === dedupeKey)) return { duplicate: true };
+    if (store.findByIdempotency(dedupeKey) || store.isProcessed(dedupeKey)) return { duplicate: true };
     if (!senderVerified(m.from, now)) {
       // No reply to unverified senders: nothing is disclosed and nothing is queued.
       store.log({ at: now, ev: "rejected_sender", key: dedupeKey });
-      store.log({ at: now, ev: "processed", key: dedupeKey });
+      store.markProcessed(dedupeKey);
       return { rejected: "unverified_sender" };
     }
-    lastOwnerInboundAt.value = Math.max(lastOwnerInboundAt.value ?? 0, m.timestampMs ?? now);
+    store.meta.lastOwnerInboundAt = Math.max(store.meta.lastOwnerInboundAt ?? 0, m.timestampMs ?? now); store.touch();
     if (m.type !== "text") {
-      store.log({ at: now, ev: "processed", key: dedupeKey });
+      store.markProcessed(dedupeKey);
       await say(null, now, "أستقبل أوامر نصية فقط حاليًا. لم يُنشأ شيء.");
       return { ignored: "non_text" };
     }
     const appr = parseApproval(m.text);
     if (appr) {
-      store.log({ at: now, ev: "processed", key: dedupeKey });
+      store.markProcessed(dedupeKey);
       return await handleApproval(appr, now);
     }
     const c = classifyCommand(m.text);
@@ -96,7 +96,7 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     }
     if (c.klass === "sensitive") {
       const { job } = store.create({ ...base, klass: "sensitive", kind: c.kind, kinds: c.kinds, state: "awaiting_approval" });
-      job.approval = { code: newCode(), status: "pending", actionHash: actionHash(job), expiresAt: now + APPROVAL_TTL_MS, decidedAt: null };
+      job.approval = { code: newCode(), status: "pending", actionHash: actionHash(job), expiresAt: now + APPROVAL_TTL_MS, decidedAt: null }; store.touch();
       await say(job, now);
       return { jobId: job.id, state: job.state };
     }
@@ -110,13 +110,13 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     const job = store.list((j) => j.state === "awaiting_approval" && j.approval?.code === code)[0];
     if (!job) { await say(null, now, "لا توجد مهمة بانتظار هذه الموافقة (الرمز غير معروف أو منتهي أو استُخدم). لم يُنفَّذ شيء."); return { approval: "unknown_code" }; }
     if (decision === "reject") {
-      job.approval.status = "rejected"; job.approval.decidedAt = now;
+      job.approval.status = "rejected"; job.approval.decidedAt = now; store.touch();
       store.setState(job, "rejected", now);
       await say(job, now);
       return { jobId: job.id, state: job.state };
     }
     if (job.approval.actionHash !== actionHash(job)) { store.setState(job, "failed", now, { error: "approval_scope_mismatch" }); await say(job, now); return { jobId: job.id, state: job.state }; }
-    job.approval.status = "approved"; job.approval.decidedAt = now;
+    job.approval.status = "approved"; job.approval.decidedAt = now; store.touch();
     store.setState(job, "queued", now, { nextRunAt: now });
     await say(job, now, `سُجّلت موافقتك على المهمة ${job.id} فقط (${job.kind}). دخلت الطابور، لم تُنفَّذ بعد.`);
     return { jobId: job.id, state: job.state };

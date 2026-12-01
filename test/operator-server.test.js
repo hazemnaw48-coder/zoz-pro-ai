@@ -1,0 +1,67 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createHmac } from "node:crypto";
+
+const OWNER = "15550001111", PNID = "TEST_PHONE_ID", SECRET = "test-app-secret";
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "op-srv-"));
+Object.assign(process.env, {
+  ZOZ_DATA_DIR: dir, ZOZ_CONTROL_TOKEN: "test-control-token", ZOZ_OPERATOR_ENABLED: "1",
+  META_WHATSAPP_APP_SECRET: SECRET, META_WHATSAPP_VERIFY_TOKEN: "vt", META_WHATSAPP_PHONE_NUMBER_ID: PNID,
+  ZOZ_OPERATOR_OWNER_PHONE: "+" + OWNER, ZOZ_OPERATOR_OWNER_SESSION_EXPIRES: "2999-01-01T00:00:00Z",
+});
+delete process.env.META_WHATSAPP_ACCESS_TOKEN;
+const { server } = await import("../src/server.js");
+const { resetOperatorForTests } = await import("../src/operator/mount.js");
+const sign = (raw) => "sha256=" + createHmac("sha256", SECRET).update(raw).digest("hex");
+const body = (text, id, from = OWNER) => JSON.stringify({ object: "whatsapp_business_account", entry: [{ id: "W", changes: [{ field: "messages", value: {
+  metadata: { phone_number_id: PNID }, messages: [{ id, from, type: "text", timestamp: String(Math.floor(Date.now() / 1000)), text: { body: text } }] } }] }] });
+
+test("server mount: auth, signature, owner identity, replay, approval, e2e with MOCK adapter", async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const wh = (raw, sig) => fetch(base + "/operator/whatsapp", { method: "POST", body: raw, headers: sig ? { "x-hub-signature-256": sig } : {} });
+  const bearer = { authorization: "Bearer test-control-token" };
+  try {
+    assert.equal(await (await fetch(`${base}/operator/whatsapp?hub.mode=subscribe&hub.verify_token=vt&hub.challenge=42`)).text(), "42");
+    assert.equal((await fetch(`${base}/operator/whatsapp?hub.mode=subscribe&hub.verify_token=bad&hub.challenge=42`)).status, 403);
+    // status/tick need the owner bearer token
+    assert.equal((await fetch(base + "/operator/status")).status, 401);
+    assert.equal((await fetch(base + "/operator/status", { headers: { authorization: "Bearer wrong" } })).status, 401);
+    assert.equal((await fetch(base + "/operator/tick", { method: "POST" })).status, 401);
+    // signature
+    const raw = body("status", "wamid.S1");
+    assert.equal((await wh(raw)).status, 401);
+    assert.equal((await wh(raw, "sha256=" + "a".repeat(64))).status, 401);
+    // owner identity
+    assert.equal((await wh(body("status", "wamid.S2", "15559998888"), sign(body("status", "wamid.S2", "15559998888")))).status, 200);
+    let st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.equal(Object.values(st.health.counts).reduce((a, b) => a + b, 0), 0, "stranger created no job");
+    // valid owner command -> job -> executor -> evidence -> mock adapter
+    assert.equal((await wh(raw, sign(raw))).status, 200);
+    assert.equal((await wh(raw, sign(raw))).status, 200);   // replay
+    st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.equal(st.health.counts.succeeded, 1, "one job despite replay");
+    assert.equal(st.outboundAdapter, "MOCK_ADAPTER_NOT_WHATSAPP");
+    assert.deepEqual(Object.keys(st.unavailableExecutors).sort(), ["analyze", "build_branch", "preview"]);
+    // sensitive stays unexecuted
+    const m = body("merge PR 92", "wamid.M1");
+    await wh(m, sign(m));
+    st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.equal(st.health.counts.awaiting_approval, 1);
+    assert.equal((await fetch(base + "/operator/tick", { method: "POST", headers: bearer })).status, 200);
+    st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.equal(st.health.counts.awaiting_approval, 1);
+    assert.ok(st.health.workerAlive);
+  } finally { server.close(); }
+});
+
+test("operator is off by default: /operator/* is 404 and unused", async () => {
+  const saved = process.env.ZOZ_OPERATOR_ENABLED; delete process.env.ZOZ_OPERATOR_ENABLED; resetOperatorForTests();
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/operator/status`)).status, 404);
+  } finally { server.close(); process.env.ZOZ_OPERATOR_ENABLED = saved; resetOperatorForTests(); }
+});
