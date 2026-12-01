@@ -20,7 +20,8 @@ import { executeCloudRunCommand, getCloudRunWorkerStatus, sweepCloudRunQueueOnce
 import { normalizeOpportunityInput, normalizeIntelligenceInput, OPPORTUNITY_STATUSES } from "./opportunities.js";
 import { normalizeContactInput, CONTACT_STATUSES } from "./crm.js";
 import { normalizeOutreachInput, OUTREACH_STATUSES } from "./outreach.js";
-import { isAuthorized, sendUnauthorized } from "./auth.js";
+import { isAuthorized, sendUnauthorized, getControlToken } from "./auth.js";
+import { sessionsEnabled, issueSession, hasValidSession, sessionCookie, clearedSessionCookie, tokenMatches } from "./session.js";
 import { assertTaskCanReceiveCommand, normalizeTaskVerificationInput } from "./workflow.js";
 import { assignTask, evaluateExecutionGate } from "./orchestrator.js";
 import { getContentFactoryStatus } from "./content-factory.js";
@@ -212,7 +213,42 @@ async function handleApi(req, res, url) {
   if (isCloudRunRuntimeRequested() && !isCloudRunSupabaseRuntime()) {
     return sendJson(res, 503, { error: "cloud_run_misconfigured", executionRuntime: getExecutionRuntime() });
   }
+  // Owner session endpoints. The control token is exchanged once for a signed,
+  // HttpOnly cookie; it is never returned to the browser or persisted client-side.
+  if (url.pathname === "/api/session") {
+    if (req.method === "GET") {
+      return sendJson(res, 200, { authenticated: hasValidSession(req), sessionsEnabled: sessionsEnabled() });
+    }
+    if (req.method === "POST") {
+      if (!sessionsEnabled()) {
+        return sendJson(res, 503, { error: "session_not_configured", message: "No owner control token is configured on the server." });
+      }
+      const body = await readJson(req).catch(() => ({}));
+      const presented = typeof body?.token === "string" ? body.token.trim() : "";
+      const expected = getControlToken();
+      if (!tokenMatches(presented, expected)) {
+        return sendJson(res, 401, { error: "unauthorized", message: "Owner control token is required." });
+      }
+      const token = issueSession();
+      if (!token) return sendJson(res, 503, { error: "session_not_configured" });
+      res.writeHead(200, {
+        "content-type": "application/json; charset=utf-8",
+        "cache-control": "no-store",
+        "set-cookie": sessionCookie(token),
+      });
+      res.end(JSON.stringify({ authenticated: true }));
+      return;
+    }
+    if (req.method === "DELETE") {
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "set-cookie": clearedSessionCookie() });
+      res.end(JSON.stringify({ authenticated: false }));
+      return;
+    }
+    return sendJson(res, 405, { error: "method_not_allowed" });
+  }
+
   const state = await store.load();
+
   if (!isAuthorized(req)) return sendUnauthorized(res);
 
   if (req.method === "GET" && url.pathname === "/api/content-factory/status") {
