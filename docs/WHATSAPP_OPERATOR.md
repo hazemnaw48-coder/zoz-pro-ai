@@ -43,3 +43,6 @@ See `docs/operator/ACTIVATION_CHECKLIST.md`.
 - `src/operator/consumer.js`: LOCAL rule-based reader (not ChatGPT) that proves the poll/ack/follow-up contract.
 - `npm run e2e:operator [text] [out.json]` prints the measured timeline; `test/operator-e2e-latency.test.js` asserts ordering. Numbers are local, mock adapter, loop 100 ms, poll 200 ms: they are configuration-dependent, not a promise for production.
 - NOT proven: real Meta delivery, ChatGPT or Make reading the feed, a deployed host, Supabase runtime store.
+
+## Postgres runtime store (`src/operator/store-pg.js`)
+`openPgJobStore(db, {id})` persists the full queue snapshot in `zoz_operator_state` (RLS on, no policies) with an optimistic version guard: a second instance writing the same id gets `store_conflict` instead of overwriting. Proven on PGlite (restart survival, idempotency, conflict). NOT mounted in `mount.js` (needs a real `pg`/Supabase driver and project) and NOT tested against Supabase. Snapshot persistence is single-writer by design; per-row `SKIP LOCKED` claiming (proposed migration) is proven on PGlite as SQL only.
