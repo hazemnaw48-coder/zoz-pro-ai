@@ -5,6 +5,11 @@ import { createOperator } from "./operator.js";
 import { openFileJobStore } from "./store-file.js";
 import { createSafeExecutors, describeUnavailable, LIMITS } from "./executors.js";
 import { createMockSender, createMetaSender } from "./senders.js";
+import { createBudget } from "./budget.js";
+import { createProviderRegistry, createLocalEngineProvider } from "./providers.js";
+import { createScheduler } from "./scheduler.js";
+import { setKill, getKill } from "./kill.js";
+import { exportBundle, toNdjson } from "./export.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
 
 export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd(), fetchImpl } = {}) {
@@ -24,7 +29,13 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
     getOwnerSession: () => ({ phone: env.ZOZ_OPERATOR_OWNER_PHONE, active: true, expiresAt }),
   };
   const executors = createSafeExecutors({ repoRoot, store, env, fetchImpl });
-  const op = createOperator({ tenant, executors, sender, store });
+  // ZOZ-owned engine: providers are swappable adapters. Only the local executors are registered here; Instinct is NOT registered
+  // (no live bridge exists in this repo). Register more with op.providers.register(...).
+  const budget = createBudget(store);
+  const providers = createProviderRegistry({ store, budget });
+  providers.register(createLocalEngineProvider(executors));
+  const op = createOperator({ tenant, executors, engine: providers, sender, store });
+  op.providers = providers; op.budget = budget; op.scheduler = createScheduler(store, { tenantId: tenant.tenantId });
   maybeStartWorker(op, env);
   op.executorKinds = Object.keys(executors);
   op.unavailable = describeUnavailable(env);
@@ -33,7 +44,7 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
 
 let cached;
 const getOperator = () => (cached === undefined ? (cached = buildOperatorFromEnv(process.env)) : cached);
-export function resetOperatorForTests() { if (cached?.workerTimer) clearInterval(cached.workerTimer); workerLoopOn = false; cached = undefined; }
+export function resetOperatorForTests() { if (cached?.workerTimer) clearInterval(cached.workerTimer); cached?.store?.close?.(); workerLoopOn = false; cached = undefined; }
 
 let workerLoopOn = false;
 // Optional always-on loop for hosts that stay up. LOCAL/Preview only here; nothing starts it unless the env is set.
@@ -41,7 +52,7 @@ function maybeStartWorker(op, env) {
   const ms = Number(env.ZOZ_OPERATOR_WORKER_INTERVAL_MS);
   if (!ms || ms < 50 || workerLoopOn) return;
   workerLoopOn = true;
-  const t = setInterval(() => { op.drain(() => Date.now()).catch(() => {}); }, ms); t.unref();
+  const t = setInterval(() => { op.scheduler.tick(Date.now()); op.drain(() => Date.now()).catch(() => {}); }, ms); t.unref();
   op.workerTimer = t;
 }
 export function stopWorkerForTests() { workerLoopOn = false; }
@@ -92,13 +103,24 @@ export async function handleOperatorRequest(req, res, url) {
       const after = Number(url.searchParams.get("after")) || 0, limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
       return json(res, 200, { events: op.store.events.filter((e) => e.seq > after).slice(0, limit), lastSeq: op.store.eventSeq });
     }
+    if (url.pathname === "/operator/kill") return json(res, 200, { kill: getKill(op.store) });
+    if (url.pathname === "/operator/providers") return json(res, 200, { providers: op.providers.status(), budget: op.budget.snapshot(), note: "Local ledger only: it does not prevent external charges." });
+    if (url.pathname === "/operator/export") {   // read-only, works under any kill state
+      const b = exportBundle(op.store, { now });
+      const t = url.searchParams.get("table");
+      if (t && url.searchParams.get("format") === "ndjson") { if (!b.tables[t] || !Array.isArray(b.tables[t])) return json(res, 400, { error: "unknown_table" }); res.writeHead(200, { "content-type": "application/x-ndjson", "cache-control": "no-store" }); return res.end(toNdjson(b, t)); }
+      return json(res, 200, b);
+    }
     if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
-  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup")) {
+  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill")) {
     if (!isAuthorized(req)) return sendUnauthorized(res);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 8_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid_json" }); }
+    if (url.pathname === "/operator/kill") {
+      try { return json(res, 200, { kill: setKill(op.store, { scope: b.scope, target: b.target, on: b.on !== false }) }); } catch (e) { return json(res, 400, { error: String(e.message) }); }
+    }
     if (url.pathname === "/operator/events/ack") {
       const upTo = Number(b.upTo);
       if (!Number.isInteger(upTo) || upTo < 1 || upTo > op.store.eventSeq) return json(res, 400, { error: "invalid_upTo" });

@@ -105,3 +105,32 @@ test("operator is off by default: /operator/* is 404 and unused", async () => {
     assert.equal((await fetch(`http://127.0.0.1:${server.address().port}/operator/status`)).status, 404);
   } finally { server.close(); process.env.ZOZ_OPERATOR_ENABLED = saved; resetOperatorForTests(); }
 });
+
+test("kill/export/providers endpoints: bearer-only; kill all stops execution, export still works, no approval code in export", async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const bearer = { authorization: "Bearer test-control-token", "content-type": "application/json" };
+  const wh = (raw) => fetch(base + "/operator/whatsapp", { method: "POST", body: raw, headers: { "x-hub-signature-256": sign(raw) } });
+  try {
+    for (const p of ["kill", "export", "providers"]) assert.equal((await fetch(`${base}/operator/${p}`)).status, 401, p);
+    assert.equal((await fetch(base + "/operator/kill", { method: "POST", body: "{}" })).status, 401);
+    const k = await fetch(base + "/operator/kill", { method: "POST", headers: bearer, body: JSON.stringify({ scope: "all" }) });
+    assert.equal((await k.json()).kill.all, true);
+    const before = (await (await fetch(base + "/operator/status", { headers: bearer })).json()).health.counts.succeeded ?? 0;
+    const raw = body("status", "wamid.KILL1"); assert.equal((await wh(raw)).status, 200);
+    const st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.equal(st.health.counts.succeeded ?? 0, before, "nothing executed while killed");
+    assert.ok(st.health.counts.queued >= 1, "job kept queued");
+    const ex = await (await fetch(base + "/operator/export", { headers: bearer })).json();
+    assert.equal(ex.format, "zoz-operator-export/1"); assert.ok(!JSON.stringify(ex).includes('"code"'));
+    const nd = await fetch(base + "/operator/export?table=events&format=ndjson", { headers: bearer });
+    assert.equal(nd.headers.get("content-type"), "application/x-ndjson");
+    const pv = await (await fetch(base + "/operator/providers", { headers: bearer })).json();
+    assert.equal(pv.providers[0].id, "local-executor"); assert.match(pv.note, /does not prevent external charges/);
+    assert.equal((await (await fetch(base + "/operator/kill", { method: "POST", headers: bearer, body: JSON.stringify({ scope: "all", on: false }) })).json()).kill.all, false);
+    await fetch(base + "/operator/tick", { method: "POST", headers: bearer });
+    const st2 = await (await fetch(base + "/operator/status", { headers: bearer })).json();
+    assert.ok((st2.health.counts.queued ?? 0) === 0 && st2.health.counts.succeeded > before, "resumes after un-kill");
+    assert.equal((await fetch(base + "/operator/kill", { method: "POST", headers: bearer, body: JSON.stringify({ scope: "nope" }) })).status, 400);
+  } finally { server.close(); }
+});

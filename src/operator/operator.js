@@ -1,5 +1,6 @@
 // WhatsApp-first operator core. Pure, dependency-free, no network unless a sender/executors are injected.
 // Nothing here is deployed or activated; with no sender configured nothing is ever sent.
+import { killed } from "./kill.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { classifyCommand, normalizePhone, parseApproval, actionHash, SAFE_KINDS } from "./policy.js";
 import { JobStore, newCode, isTerminal } from "./queue.js";
@@ -38,7 +39,7 @@ export function extractMessages(payload) {
  * executors: { [kind]: async (job, { signal }) => ({ ok, evidence: string[], retryable?, error? }) }
  * sender: async ({ to, text }) => ({ ok, providerMessageId?, error? })   (absent => nothing is sent)
  */
-export function createOperator({ tenant, executors = {}, sender = null, store = new JobStore(), workerId = "operator-worker-1" }) {
+export function createOperator({ tenant, executors = {}, engine = null, sender = null, store = new JobStore(), workerId = "operator-worker-1" }) {
   const outbox = store.outbox;
 
   async function say(job, now, textOverride, evType = "outbound") {
@@ -54,6 +55,7 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     return entry;
   }
   async function deliver(entry, ownerPhone, now) {
+    if (killed.externalComms(store)) { entry.status = "blocked_by_kill"; entry.error = "external_comms_killed"; return; }
     if (!ownerPhone) { entry.error = "no_owner_session"; return; }
     if (store.meta.lastOwnerInboundAt == null || now - store.meta.lastOwnerInboundAt >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return; }
     if (!sender) { entry.error = "sender_not_configured"; return; }
@@ -148,11 +150,16 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
   async function runOnce(now) {
     store.heartbeat(workerId, now);
     for (const j of store.sweep(now)) await say(j, now);
+    if (killed.execution(store)) return null;   // kill switch (all): nothing is claimed, jobs stay queued and durable
     const job = store.claim(workerId, now);
     if (!job) return null;
+    if (killed.agent(store, job.kind)) {   // this agent kind is stopped: put the job back untouched (no attempt consumed)
+      store.setState(job, "queued", now, { attempts: job.attempts - 1, nextRunAt: now + 30_000, workerId: null, leaseExpiresAt: null });
+      return null;
+    }
     const blocked = gate(job);
     if (blocked) { store.setState(job, "failed", now, { error: blocked, workerId: null, leaseExpiresAt: null }); await say(job, now); return job; }
-    const exec = executors[job.kind];
+    const exec = engine ? (j, ctx) => engine.execute(j, ctx) : executors[job.kind];
     if (typeof exec !== "function") {
       store.setState(job, "dead_letter", now, { error: "no_executor_registered", workerId: null, leaseExpiresAt: null });
       await say(job, now); return job;
