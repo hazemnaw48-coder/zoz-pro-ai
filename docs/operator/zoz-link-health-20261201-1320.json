@@ -1,0 +1,16 @@
+{
+  "at": "2026-12-01T11:19:42.170Z",
+  "link": "zoz-whatsapp-control",
+  "definedAt": "supabase/functions/zoz-whatsapp-control/index.ts (health: line 310, webhook: line 276, inbound task: policy.mjs buildInboundAgentTask)",
+  "origin": "https://oxyzxbkwhafzaztraowc.supabase.co",
+  "ms": 297,
+  "reachable": true,
+  "httpStatus": 200,
+  "ok": true,
+  "serverReady": true,
+  "ownerAuthReady": true,
+  "metaWebhookReady": false,
+  "metaSendReady": false,
+  "defaultMode": "draft_only",
+  "emergencyStopDefault": true
+}

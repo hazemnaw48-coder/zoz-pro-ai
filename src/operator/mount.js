@@ -12,6 +12,7 @@ import { createScheduler } from "./scheduler.js";
 import { defineAgent, assignJob, listAgents } from "./agents.js";
 import { createNotifier } from "./notify.js";
 import { setKill, getKill } from "./kill.js";
+import { createZozLink, createPostgrestDb, probeHealth } from "./zoz-link.js";
 import { exportBundle, toNdjson } from "./export.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
 
@@ -83,6 +84,10 @@ function maybeStartWorker(op, env) {
 export function stopWorkerForTests() { workerLoopOn = false; }
 const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
 
+function zozLinkOf(op, env = process.env) {   // ZOZ's existing WhatsApp link; only when its env names are set. Read-only unless ZOZ_LINK_ALLOW_DRAFTS=1.
+  if (!env.ZOZ_LINK_SUPABASE_URL || !env.ZOZ_LINK_SUPABASE_KEY) return null;
+  return (op.zozLink ??= createZozLink({ db: createPostgrestDb({ baseUrl: env.ZOZ_LINK_SUPABASE_URL, key: env.ZOZ_LINK_SUPABASE_KEY }), operator: op, notifier: op.notifier ?? null, allowWrites: env.ZOZ_LINK_ALLOW_DRAFTS === "1" }));
+}
 export async function handleOperatorRequest(req, res, url) {
   let op;
   try { op = await getOperator(); } catch (e) { return json(res, 503, { error: "operator_misconfigured" }); }
@@ -137,12 +142,16 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/notifications" && op.notifier) return json(res, 200, { notifications: op.notifier.list(url.searchParams.get("state")) });
     if (url.pathname === "/operator/notifications/health" && op.notifier) return json(res, 200, { health: op.notifier.health(now), note: "Pull transport: latency is the consumer's poll interval. Not an instant push." });
+    if (url.pathname === "/operator/zoz-link/health") {
+      if (!process.env.ZOZ_LINK_SUPABASE_URL) return json(res, 404, { error: "zoz_link_not_configured" });
+      return json(res, 200, { link: "zoz-whatsapp-control", ...(await probeHealth({ baseUrl: process.env.ZOZ_LINK_SUPABASE_URL })), stats: zozLinkOf(op)?.stats ?? null });
+    }
     if (url.pathname === "/operator/routes") return json(res, 200, op.router.summary());
     if (url.pathname === "/operator/readiness") {   // booleans only, never values
       const has = (k) => Boolean(process.env[k]);
       return json(res, 200, { closedByDefault: true, enabled: true, store: { kind: op.storeKind, fatal: op.store.fatal ?? null },
         workerLoop: has("ZOZ_OPERATOR_WORKER_INTERVAL_MS") ? "configured" : "off (webhook drains in-band)", outboundAdapter: has("META_WHATSAPP_ACCESS_TOKEN") && has("META_GRAPH_API_VERSION") ? "meta (untested live)" : "MOCK_ADAPTER_NOT_WHATSAPP",
-        ingest: has("ZOZ_OPERATOR_INGEST_SECRET") ? "enabled" : "off", notifications: op.notifier ? "enabled" : "off", kill: getKill(op.store),
+        ingest: has("ZOZ_OPERATOR_INGEST_SECRET") ? "enabled" : "off", notifications: op.notifier ? "enabled" : "off", zozLink: process.env.ZOZ_LINK_SUPABASE_URL && process.env.ZOZ_LINK_SUPABASE_KEY ? (process.env.ZOZ_LINK_ALLOW_DRAFTS === "1" ? "configured (read + owner-approval drafts)" : "configured (read-only)") : "not configured", kill: getKill(op.store),
         blockers: [!has("ZOZ_OPERATOR_WORKER_INTERVAL_MS") && "no always-on worker loop configured", op.storeKind === "file" && "file store needs a persistent disk and a single instance", !(has("META_WHATSAPP_ACCESS_TOKEN") && has("META_GRAPH_API_VERSION")) && "no real WhatsApp sender configured"].filter(Boolean) });
     }
     if (url.pathname === "/operator/kill") return json(res, 200, { kill: getKill(op.store) });
@@ -155,11 +164,15 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, correlationId: o.correlationId ?? null, attempts: o.attempts ?? 0, nextAttemptAt: o.nextAttemptAt ?? null, deliveryStatus: o.deliveryStatus ?? null, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
-  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname.startsWith("/operator/notifications/") || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
+  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname.startsWith("/operator/notifications/") || url.pathname === "/operator/zoz-link/pump" || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
     if (!isAuthorized(req)) return sendUnauthorized(res);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 8_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid_json" }); }
+    if (url.pathname === "/operator/zoz-link/pump") {
+      const link = zozLinkOf(op); if (!link) return json(res, 404, { error: "zoz_link_not_configured" });
+      try { return json(res, 200, { results: await link.pumpInbound(Date.now(), Number(b.limit) || 20), stats: link.stats }); } catch (e) { return json(res, 502, { error: String(e?.message ?? e).slice(0, 80) }); }
+    }
     if (url.pathname.startsWith("/operator/notifications/")) {
       if (!op.notifier) return json(res, 404, { error: "not found" });
       const act = url.pathname.split("/").pop(); const nf = op.notifier;
