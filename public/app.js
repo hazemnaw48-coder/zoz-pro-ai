@@ -1,5 +1,7 @@
 let state = null;
-const CONTROL_TOKEN = localStorage.getItem("zoz_control_token") ?? "";
+// Owner control token: held in memory for this page only.
+// Never written to localStorage, sessionStorage, a cookie or the URL.
+let CONTROL_TOKEN = "";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -463,11 +465,17 @@ if (createIntelligenceButton) createIntelligenceButton.addEventListener("click",
 const createTaskButton = document.querySelector("#create-task");
 if (createTaskButton) createTaskButton.addEventListener("click", () => createTask().catch((e) => alert(e.message)));
 
-if (saveTokenButton) saveTokenButton.addEventListener("click", () => {
+if (saveTokenButton) saveTokenButton.addEventListener("click", async () => {
   const value = tokenInput.value.trim();
   if (!value) return;
-  localStorage.setItem("zoz_control_token", value);
-  location.reload();
+  CONTROL_TOKEN = value;
+  tokenInput.value = "";
+  try {
+    await loadState();
+    await checkHealth();
+  } catch (error) {
+    alert(error.message);
+  }
 });
 
 const requestPublicationButton = document.querySelector("#request-publication-approval");
