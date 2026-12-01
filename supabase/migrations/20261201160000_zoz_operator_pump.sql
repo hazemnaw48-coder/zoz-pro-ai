@@ -1,0 +1,243 @@
+-- PROPOSED MIGRATION — NOT APPLIED. Applying it is a production change and needs the owner's explicit go-ahead.
+-- Adds the operator pump's own tables and SQL functions. It does not touch any existing table, job, function or policy,
+-- and it contains no schedule: the cron block at the bottom is commented out on purpose.
+-- Rollback (reverse order): drop function zoz_operator_complete, zoz_operator_fail, zoz_operator_claim, zoz_operator_enqueue;
+--   drop table zoz_operator_dead_letter, zoz_operator_followups, zoz_operator_outbox, zoz_operator_runs, zoz_operator_jobs, zoz_operator_kill;
+
+-- 1. Kill state. Missing row = engaged (fail closed). Seeded engaged for every scope.
+create table if not exists public.zoz_operator_kill (
+  scope text primary key,
+  engaged boolean not null default true,
+  reason text,
+  updated_at timestamptz not null default now()
+);
+insert into public.zoz_operator_kill (scope, engaged, reason) values
+  ('all', true, 'seed: pump inert until the owner disengages'),
+  ('external_comms', true, 'seed: no outbound path'),
+  ('spend', true, 'seed: no paid calls')
+on conflict (scope) do nothing;
+
+-- 2. Jobs mirrored from ZOZ tasks. One row per source task, forever.
+create table if not exists public.zoz_operator_jobs (
+  id uuid primary key default gen_random_uuid(),
+  source text not null default 'whatsapp_inbound',
+  source_task_id uuid not null unique references public.zoz_pro_company_tasks(id) on delete cascade,
+  provider_message_id text,
+  conversation_id uuid,
+  contact_id uuid,
+  channel_id uuid,
+  sender_phone text,
+  payload jsonb not null default '{}'::jsonb,
+  status text not null default 'queued' check (status in ('queued','leased','succeeded','failed','dead')),
+  attempts integer not null default 0,
+  lease_owner text,
+  lease_expires_at timestamptz,
+  next_attempt_at timestamptz not null default now(),
+  last_error_code text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists zoz_operator_jobs_due_idx on public.zoz_operator_jobs (status, next_attempt_at);
+create unique index if not exists zoz_operator_jobs_provider_msg_idx on public.zoz_operator_jobs (provider_message_id) where provider_message_id is not null;
+
+-- 3. Owner-facing drafts. Never sent by the pump.
+create table if not exists public.zoz_operator_outbox (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null unique references public.zoz_operator_jobs(id) on delete cascade,
+  kind text not null default 'owner_notice',
+  body text not null,
+  status text not null default 'draft' check (status in ('draft','blocked','sent')),
+  requires_owner_approval boolean not null default true,
+  send_blocked_reason text not null default 'external_comms_killed',
+  created_at timestamptz not null default now()
+);
+
+-- 4. Follow-ups. One per job.
+create table if not exists public.zoz_operator_followups (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null unique references public.zoz_operator_jobs(id) on delete cascade,
+  kind text not null default 'owner_triage_check',
+  due_at timestamptz not null,
+  status text not null default 'pending' check (status in ('pending','done','canceled')),
+  created_at timestamptz not null default now()
+);
+create index if not exists zoz_operator_followups_due_idx on public.zoz_operator_followups (status, due_at);
+
+-- 5. Dead letters.
+create table if not exists public.zoz_operator_dead_letter (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null unique references public.zoz_operator_jobs(id) on delete cascade,
+  source_task_id uuid,
+  attempts integer,
+  last_error_code text,
+  payload jsonb,
+  created_at timestamptz not null default now()
+);
+
+-- 6. Run log (observability).
+create table if not exists public.zoz_operator_runs (
+  id uuid primary key default gen_random_uuid(),
+  started_at timestamptz not null default now(),
+  finished_at timestamptz,
+  claimed integer not null default 0,
+  succeeded integer not null default 0,
+  failed integer not null default 0,
+  dead integer not null default 0,
+  stopped_reason text,
+  lease_owner text,
+  limits jsonb not null default '{}'::jsonb
+);
+
+-- 7. Enqueue: mirror eligible tasks. Read-only on zoz_pro_company_tasks.
+create or replace function public.zoz_operator_enqueue(p_limit integer default 50)
+returns integer language plpgsql security definer set search_path = public as $$
+declare n integer;
+begin
+  with src as (
+    select t.id, t.input
+    from public.zoz_pro_company_tasks t
+    where t.input->>'source' = 'whatsapp_inbound'
+      and t.status = 'queued'
+    order by t.created_at asc
+    limit greatest(1, least(200, coalesce(p_limit, 50)))
+  ), ins as (
+    insert into public.zoz_operator_jobs (source_task_id, provider_message_id, conversation_id, contact_id, channel_id, sender_phone, payload)
+    select src.id,
+           nullif(src.input->>'source_provider_message_id', ''),
+           case when src.input->>'conversation_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (src.input->>'conversation_id')::uuid end,
+           case when src.input->>'contact_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (src.input->>'contact_id')::uuid end,
+           case when src.input->>'channel_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (src.input->>'channel_id')::uuid end,
+           nullif(src.input->>'sender_phone', ''),
+           src.input
+    from src
+    on conflict (source_task_id) do nothing
+    returning 1
+  ) select count(*) into n from ins;
+  return n;
+end $$;
+
+-- 8. Claim: due jobs, one winner per job, lease stamped, attempts +1.
+create or replace function public.zoz_operator_claim(
+  p_limit integer default 20,
+  p_lease_seconds integer default 120,
+  p_lease_owner text default 'edge-cron'
+) returns setof public.zoz_operator_jobs language plpgsql security definer set search_path = public as $$
+begin
+  return query
+  with due as (
+    select j.id
+    from public.zoz_operator_jobs j
+    where j.status in ('queued', 'failed')
+      and j.next_attempt_at <= now()
+      and (j.lease_expires_at is null or j.lease_expires_at < now())
+    order by j.next_attempt_at asc, j.created_at asc
+    limit greatest(1, least(50, coalesce(p_limit, 20)))
+    for update skip locked
+  )
+  update public.zoz_operator_jobs j
+     set status = 'leased',
+         lease_owner = left(coalesce(p_lease_owner, 'edge-cron'), 60),
+         lease_expires_at = now() + make_interval(secs => greatest(30, least(900, coalesce(p_lease_seconds, 120)))),
+         attempts = j.attempts + 1,
+         updated_at = now()
+    from due
+   where j.id = due.id
+  returning j.*;
+end $$;
+
+-- 9. Complete: job -> succeeded, one owner draft, one follow-up. Idempotent on job_id.
+create or replace function public.zoz_operator_complete(
+  p_job_id uuid,
+  p_body text,
+  p_followup_seconds integer default 900,
+  p_send_blocked_reason text default 'external_comms_killed'
+) returns text language plpgsql security definer set search_path = public as $$
+declare st text;
+begin
+  select status into st from public.zoz_operator_jobs where id = p_job_id for update;
+  if st is null then return 'missing'; end if;
+  if st = 'succeeded' then return 'duplicate'; end if;
+  update public.zoz_operator_jobs
+     set status = 'succeeded', lease_owner = null, lease_expires_at = null, last_error_code = null, updated_at = now()
+   where id = p_job_id;
+  insert into public.zoz_operator_outbox (job_id, body, send_blocked_reason)
+  values (p_job_id, left(coalesce(p_body, ''), 3000), left(coalesce(p_send_blocked_reason, 'external_comms_killed'), 60))
+  on conflict (job_id) do nothing;
+  insert into public.zoz_operator_followups (job_id, due_at)
+  values (p_job_id, now() + make_interval(secs => greatest(60, least(86400, coalesce(p_followup_seconds, 900)))))
+  on conflict (job_id) do nothing;
+  return 'succeeded';
+end $$;
+
+-- 10. Fail: backoff ladder 30s / 2m / 10m / 30m, then dead + dead letter.
+create or replace function public.zoz_operator_fail(
+  p_job_id uuid,
+  p_error text,
+  p_max_attempts integer default 4
+) returns text language plpgsql security definer set search_path = public as $$
+declare a integer; cap integer := greatest(1, least(10, coalesce(p_max_attempts, 4))); ladder integer[] := array[30, 120, 600, 1800];
+begin
+  select attempts into a from public.zoz_operator_jobs where id = p_job_id for update;
+  if a is null then return 'missing'; end if;
+  if a >= cap then
+    update public.zoz_operator_jobs
+       set status = 'dead', last_error_code = left(coalesce(p_error, 'failed'), 120), lease_owner = null, lease_expires_at = null, updated_at = now()
+     where id = p_job_id;
+    insert into public.zoz_operator_dead_letter (job_id, source_task_id, attempts, last_error_code, payload)
+    select id, source_task_id, attempts, last_error_code, payload from public.zoz_operator_jobs where id = p_job_id
+    on conflict (job_id) do nothing;
+    return 'dead';
+  end if;
+  update public.zoz_operator_jobs
+     set status = 'failed',
+         last_error_code = left(coalesce(p_error, 'failed'), 120),
+         lease_owner = null,
+         lease_expires_at = null,
+         next_attempt_at = now() + make_interval(secs => ladder[least(a, array_length(ladder, 1))]),
+         updated_at = now()
+   where id = p_job_id;
+  return 'retry';
+end $$;
+
+-- 11. RLS: on, no policies. Only the service role (the Edge Function) may touch these tables.
+alter table public.zoz_operator_kill enable row level security;
+alter table public.zoz_operator_jobs enable row level security;
+alter table public.zoz_operator_outbox enable row level security;
+alter table public.zoz_operator_followups enable row level security;
+alter table public.zoz_operator_dead_letter enable row level security;
+alter table public.zoz_operator_runs enable row level security;
+
+revoke all on function public.zoz_operator_enqueue(integer) from public, anon, authenticated;
+revoke all on function public.zoz_operator_claim(integer, integer, text) from public, anon, authenticated;
+revoke all on function public.zoz_operator_complete(uuid, text, integer, text) from public, anon, authenticated;
+revoke all on function public.zoz_operator_fail(uuid, text, integer) from public, anon, authenticated;
+grant execute on function public.zoz_operator_enqueue(integer) to service_role;
+grant execute on function public.zoz_operator_claim(integer, integer, text) to service_role;
+grant execute on function public.zoz_operator_complete(uuid, text, integer, text) to service_role;
+grant execute on function public.zoz_operator_fail(uuid, text, integer) to service_role;
+
+-- 12. SCHEDULE — NOT ENABLED. Uncomment only after the migration is applied, the function is deployed and
+--     OPERATOR_PUMP_SECRET exists in Vault under the name used below. No existing job is modified.
+--     Name check done 2026-12-01: active jobs are zoz-daily-youtube-analytics, zoz-live-channel-monitor,
+--     zoz-company-agent-worker, zoz-weekly-system-review, zoz-daily-strategic-agent-analysis,
+--     zoz-daily-revenue-growth-review, zoz-fieldops-routine-monitor, zoz-mehwar-stale-task-recovery. No "zoz_operator_pump".
+--
+-- select vault.create_secret('<pump bearer>', 'zoz_operator_pump_secret', 'Bearer for zoz-operator-pump');
+--
+-- select cron.schedule(
+--   'zoz_operator_pump',
+--   '* * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://oxyzxbkwhafzaztraowc.supabase.co/functions/v1/zoz-operator-pump',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'zoz_operator_pump_secret' limit 1)
+--     ),
+--     body := '{"limit":20}'::jsonb,
+--     timeout_milliseconds := 20000
+--   );
+--   $$
+-- );
+--
+-- Rollback: select cron.unschedule('zoz_operator_pump');
