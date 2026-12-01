@@ -23,25 +23,35 @@ export class JobStore {
     this.processed = new Set();
     this.outbox = [];
     this.meta = {};
+    this.events = [];
+    this.eventSeq = 0;
     this.onChange = null;
     this.opts = { maxAttempts, timeoutMs, backoffBaseMs, staleWorkerMs };
     this.seq = 0;
   }
   touch() { if (this.onChange) this.onChange(this); }
   log(entry) { this.audit.push(entry); if (this.audit.length > 2000) this.audit.splice(0, this.audit.length - 2000); this.touch(); }
+  // Append-only event feed (what an external reader polls). Never carries message text or approval codes.
+  event(type, data = {}, ts = Date.now()) {
+    const e = { seq: ++this.eventSeq, ts, type, ...data };
+    this.events.push(e);
+    if (this.events.length > 5000) this.events.splice(0, this.events.length - 5000);
+    this.touch();
+    return e;
+  }
   isProcessed(key) { return this.processed.has(key); }
   markProcessed(key) { this.processed.add(key); if (this.processed.size > 50_000) this.processed.delete(this.processed.values().next().value); this.touch(); }
   pushOutbox(entry) { this.outbox.push(entry); if (this.outbox.length > 500) this.outbox.shift(); this.touch(); }
   snapshot() {
     return { version: 1, seq: this.seq, jobs: [...this.jobs.values()], workers: [...this.workers], audit: this.audit,
-      processed: [...this.processed], outbox: this.outbox, meta: this.meta };
+      processed: [...this.processed], outbox: this.outbox, meta: this.meta, events: this.events, eventSeq: this.eventSeq };
   }
   restore(s) {
     if (!s || s.version !== 1) throw new Error("unsupported_snapshot");
     this.seq = s.seq; this.jobs = new Map(s.jobs.map((j) => [j.id, j]));
     this.byIdem = new Map(s.jobs.filter((j) => j.idempotencyKey).map((j) => [j.idempotencyKey, j.id]));
     this.workers = new Map(s.workers); this.audit = s.audit; this.processed = new Set(s.processed);
-    this.outbox = s.outbox; this.meta = s.meta ?? {};
+    this.outbox = s.outbox; this.meta = s.meta ?? {}; this.events = s.events ?? []; this.eventSeq = s.eventSeq ?? 0;
     return this;
   }
   findByIdempotency(key) { const id = this.byIdem.get(key); return id ? this.jobs.get(id) : null; }
@@ -56,7 +66,7 @@ export class JobStore {
     };
     this.jobs.set(id, job);
     if (idempotencyKey) this.byIdem.set(idempotencyKey, id);
-    this.touch();
+    this.event("job_created", { jobId: id, kind, state });
     return { job, duplicate: false };
   }
   get(id) { return this.jobs.get(id) ?? null; }
@@ -64,7 +74,7 @@ export class JobStore {
   setState(job, state, now, extra = {}) {
     Object.assign(job, extra, { state, updatedAt: now });
     job.history.push({ at: now, state, ...(extra.error ? { error: extra.error } : {}) });
-    this.touch();
+    this.event("job_state", { jobId: job.id, kind: job.kind, state, attempts: job.attempts, ...(extra.error ? { error: String(extra.error).slice(0, 120) } : {}) });   // event ts = real wall clock (measured), not the drain clock
     return job;
   }
   heartbeat(workerId, now) {

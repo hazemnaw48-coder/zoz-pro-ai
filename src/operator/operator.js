@@ -41,21 +41,36 @@ export function extractMessages(payload) {
 export function createOperator({ tenant, executors = {}, sender = null, store = new JobStore(), workerId = "operator-worker-1" }) {
   const outbox = store.outbox;
 
-  async function say(job, now, textOverride) {
+  async function say(job, now, textOverride, evType = "outbound") {
     const text = textOverride ?? formatJobMessage(job, { now });
     const ownerPhone = tenant.getOwnerSession(now)?.phone;
     const entry = { at: now, jobId: job?.id ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null, adapter: sender?.label ?? "none" };
     store.pushOutbox(entry);
-    if (!ownerPhone) { entry.error = "no_owner_session"; return entry; }
-    if (store.meta.lastOwnerInboundAt == null || now - store.meta.lastOwnerInboundAt >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return entry; }
-    if (!sender) { entry.error = "sender_not_configured"; return entry; }
+    const ev = store.event(evType, { jobId: entry.jobId, adapter: entry.adapter });
+    await deliver(entry, ownerPhone, now);
+    ev.status = entry.status; ev.doneAt = Date.now();
+    if (entry.error) ev.error = entry.error;
+    store.touch();
+    return entry;
+  }
+  async function deliver(entry, ownerPhone, now) {
+    if (!ownerPhone) { entry.error = "no_owner_session"; return; }
+    if (store.meta.lastOwnerInboundAt == null || now - store.meta.lastOwnerInboundAt >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return; }
+    if (!sender) { entry.error = "sender_not_configured"; return; }
     try {
-      const r = await sender({ to: ownerPhone, text });
+      const r = await sender({ to: ownerPhone, text: entry.text });
       if (r?.ok && r.providerMessageId) { entry.status = "sent"; entry.providerMessageId = r.providerMessageId; }
       else { entry.status = "failed"; entry.error = r?.error ?? "send_unverified"; }
     } catch (e) { entry.status = "failed"; entry.error = String(e?.message ?? e).slice(0, 120); }
-    store.touch();
-    return entry;
+  }
+  // Automatic follow-up from an authorised reader (bearer-gated in mount.js). Goes only to the verified owner session.
+  async function followup(jobId, text, now = Date.now()) {
+    const job = store.get(jobId);
+    if (!job) return { ok: false, error: "job_not_found" };
+    const t = String(text ?? "").trim();
+    if (!t || t.length > 500) return { ok: false, error: "text_1_to_500_chars" };
+    const e = await say(job, now, t, "followup_sent");
+    return { ok: e.status === "sent", status: e.status, error: e.error };
   }
 
   function senderVerified(from, now) {
@@ -168,6 +183,7 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     if (!verifyMetaSignature(rawBody, sig, tenant.appSecret)) return { status: 401, body: { ok: false, error: "invalid_signature" } };
     let payload;
     try { payload = JSON.parse(rawBody); } catch { return { status: 400, body: { ok: false, error: "invalid_json" } }; }
+    store.event("webhook_received", { messages: extractMessages(payload).length });
     const results = [];
     for (const m of extractMessages(payload)) results.push(await handleMessage(m, now));
     return { status: 200, body: { ok: true, results } };
@@ -178,5 +194,5 @@ export function createOperator({ tenant, executors = {}, sender = null, store = 
     return { status: 403, body: "forbidden" };
   }
 
-  return { store, outbox, handleWebhook, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
+  return { store, outbox, followup, handleWebhook, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
 }

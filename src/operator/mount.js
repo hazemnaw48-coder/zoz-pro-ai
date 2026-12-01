@@ -25,6 +25,7 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
   };
   const executors = createSafeExecutors({ repoRoot, store, env, fetchImpl });
   const op = createOperator({ tenant, executors, sender, store });
+  maybeStartWorker(op, env);
   op.executorKinds = Object.keys(executors);
   op.unavailable = describeUnavailable(env);
   return op;
@@ -32,8 +33,18 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
 
 let cached;
 const getOperator = () => (cached === undefined ? (cached = buildOperatorFromEnv(process.env)) : cached);
-export function resetOperatorForTests() { cached = undefined; }
+export function resetOperatorForTests() { if (cached?.workerTimer) clearInterval(cached.workerTimer); workerLoopOn = false; cached = undefined; }
 
+let workerLoopOn = false;
+// Optional always-on loop for hosts that stay up. LOCAL/Preview only here; nothing starts it unless the env is set.
+function maybeStartWorker(op, env) {
+  const ms = Number(env.ZOZ_OPERATOR_WORKER_INTERVAL_MS);
+  if (!ms || ms < 50 || workerLoopOn) return;
+  workerLoopOn = true;
+  const t = setInterval(() => { op.drain(() => Date.now()).catch(() => {}); }, ms); t.unref();
+  op.workerTimer = t;
+}
+export function stopWorkerForTests() { workerLoopOn = false; }
 const json = (res, status, body) => { res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(body)); };
 
 export async function handleOperatorRequest(req, res, url) {
@@ -46,7 +57,7 @@ export async function handleOperatorRequest(req, res, url) {
       const chunks = []; let size = 0;
       for await (const c of req) { size += c.length; if (size > 256_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
       const r = await op.handleWebhook({ rawBody: Buffer.concat(chunks).toString("utf8"), headers: req.headers });
-      if (r.status === 200) await op.drain(() => Date.now());
+      if (r.status === 200 && !workerLoopOn) await op.drain(() => Date.now());   // in-band when no worker loop
       return json(res, r.status, r.status === 200 ? { ok: true } : r.body);
     }
   }
@@ -77,7 +88,25 @@ export async function handleOperatorRequest(req, res, url) {
       return json(res, 200, { pending: op.store.list((j) => j.state === "awaiting_approval").map(view),
         recent: op.store.list((j) => j.approval && j.approval.status !== "pending").slice(-20).map(view) });
     }
+    if (url.pathname === "/operator/events") {
+      const after = Number(url.searchParams.get("after")) || 0, limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
+      return json(res, 200, { events: op.store.events.filter((e) => e.seq > after).slice(0, limit), lastSeq: op.store.eventSeq });
+    }
     if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
+  }
+  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup")) {
+    if (!isAuthorized(req)) return sendUnauthorized(res);
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > 8_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
+    let b; try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid_json" }); }
+    if (url.pathname === "/operator/events/ack") {
+      const upTo = Number(b.upTo);
+      if (!Number.isInteger(upTo) || upTo < 1 || upTo > op.store.eventSeq) return json(res, 400, { error: "invalid_upTo" });
+      const e = op.store.event("events_read", { upTo, reader: String(b.reader ?? "reader").slice(0, 40) });
+      return json(res, 200, { ok: true, seq: e.seq, ts: e.ts });
+    }
+    const r = await op.followup(String(b.jobId ?? ""), b.text);
+    return json(res, r.ok ? 200 : 422, r);
   }
   if (url.pathname === "/operator/tick" && req.method === "POST") {
     if (!isAuthorized(req)) return sendUnauthorized(res);

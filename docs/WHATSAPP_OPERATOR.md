@@ -34,3 +34,12 @@ Not existing at all: any executor that writes code or pushes (no coding agent, n
 MOCK_ADAPTER_NOT_WHATSAPP (default) vs META_CLOUD_API (only if the owner configures credentials; request shape tested with a fake fetch, NOT tested against Meta).
 
 See `docs/operator/ACTIVATION_CHECKLIST.md`.
+
+## Event feed, worker loop and latency proof (local only)
+- `GET /operator/events?after=N` (bearer): append-only feed (`webhook_received`, `job_created`, `job_state`, `outbound`, `events_read`, `followup_sent`). No message text or approval codes.
+- `POST /operator/events/ack {upTo, reader}` (bearer): records `events_read` with a timestamp = the read time.
+- `POST /operator/followup {jobId, text<=500}` (bearer): sends only to the verified owner phone through the adapter; records `followup_sent`. Subject to the 24h service window.
+- `ZOZ_OPERATOR_WORKER_INTERVAL_MS` (>=50): optional background worker loop; the webhook then only enqueues. Unset = old inline drain.
+- `src/operator/consumer.js`: LOCAL rule-based reader (not ChatGPT) that proves the poll/ack/follow-up contract.
+- `npm run e2e:operator [text] [out.json]` prints the measured timeline; `test/operator-e2e-latency.test.js` asserts ordering. Numbers are local, mock adapter, loop 100 ms, poll 200 ms: they are configuration-dependent, not a promise for production.
+- NOT proven: real Meta delivery, ChatGPT or Make reading the feed, a deployed host, Supabase runtime store.
