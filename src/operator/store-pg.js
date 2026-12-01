@@ -20,10 +20,10 @@ export async function openPgJobStore(db, { id = "default", ...storeOpts } = {}) 
     const res = version === 0
       ? await db.query("insert into zoz_operator_state (id, version, snapshot) values ($1, 1, $2::jsonb) on conflict (id) do nothing returning version", [id, json])
       : await db.query("update zoz_operator_state set version = version + 1, snapshot = $2::jsonb, updated_at = now() where id = $1 and version = $3 returning version", [id, json, version]);
-    if (!res.rows.length) { failed = new Error("store_conflict"); throw failed; }
+    if (!res.rows.length) { failed = new Error("store_conflict"); store.fatal = "store_conflict"; throw failed; }   // fail closed: the operator stops claiming work
     version = Number(res.rows[0].version);
   }
-  store.onChange = () => { chain = chain.then(write).catch((e) => { failed = e; }); };
+  store.onChange = () => { chain = chain.then(write).catch((e) => { failed = e; store.fatal ??= String(e?.message ?? e).slice(0, 80); }); };
   store.flush = async () => { await chain; if (failed) throw failed; };
   store.close = store.flush;
   return store;

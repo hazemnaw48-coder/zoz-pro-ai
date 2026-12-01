@@ -21,3 +21,11 @@ Current state: code on branch only. `/operator/*` answers 404 unless `ZOZ_OPERAT
 - Free service replies only inside the 24h window after the owner's last message; the operator records `window_closed` otherwise and sends nothing. Meta's current terms for free service messages must be re-confirmed before use (docs/ZOZ_WHATSAPP_OPERATIONS.md notes a 1,000/month free tier, unverified here).
 - No new paid service is introduced by this code. File storage needs a persistent disk; Supabase tables would sit in the existing project.
 - Inbound webhook and the worker cron: `/operator/tick` (bearer) can be called by an existing scheduler; none is created or activated.
+
+## Closed by default, Postgres/Supabase mounting (local-proven on PGlite, NOT tested on real Supabase)
+- Without `ZOZ_OPERATOR_ENABLED=1` every `/operator/*` route is 404. Nothing starts, no store is opened.
+- `ZOZ_OPERATOR_STORE=postgres` + `ZOZ_OPERATOR_DATABASE_URL` selects the Postgres store. The `pg` package is NOT a dependency: if it is absent the mount returns 503 `operator_misconfigured: pg_driver_not_installed`. Install it only on the owner's approval.
+- Single writer: the store uses an optimistic version guard. On a conflict or write failure `store.fatal` is set, the operator claims no more jobs, `/operator/status` shows `storeFatal`. Restart to recover.
+- `GET /operator/readiness` (bearer): booleans/labels only, no secret values, plus a blockers list.
+- Migration is proposed only: `docs/operator/proposed_migration_zoz_operator_state.sql` (the store also self-creates the table on open; apply the file first if you want the DB role to lack DDL rights).
+- Still required for a real worker: an always-on host (Cloud Run request scaling runs no loop between requests), real DB credentials from the owner, a real WhatsApp sender.

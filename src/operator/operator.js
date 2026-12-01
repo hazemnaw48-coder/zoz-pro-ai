@@ -150,6 +150,7 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
   async function runOnce(now) {
     store.heartbeat(workerId, now);
     for (const j of store.sweep(now)) await say(j, now);
+    if (store.fatal) return null;   // durable store lost single-writer ownership or failed: claim nothing
     if (killed.execution(store)) return null;   // kill switch (all): nothing is claimed, jobs stay queued and durable
     let job = null;
     for (let i = 0; i < 50; i++) {   // a held job (killed agent) is put back and must not block the jobs behind it

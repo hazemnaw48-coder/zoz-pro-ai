@@ -3,6 +3,7 @@
 import path from "node:path";
 import { createOperator } from "./operator.js";
 import { openFileJobStore } from "./store-file.js";
+import { openPgJobStore } from "./store-pg.js";
 import { createSafeExecutors, describeUnavailable, LIMITS } from "./executors.js";
 import { createMockSender, createMetaSender } from "./senders.js";
 import { createBudget } from "./budget.js";
@@ -14,14 +15,28 @@ import { setKill, getKill } from "./kill.js";
 import { exportBundle, toNdjson } from "./export.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
 
-export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd(), fetchImpl } = {}) {
+// Postgres client from env: needs the `pg` package, which is deliberately NOT a dependency of this repo. Missing => explicit error.
+async function pgClientFromEnv(env) {
+  if (!env.ZOZ_OPERATOR_DATABASE_URL) throw new Error("operator_misconfigured: ZOZ_OPERATOR_DATABASE_URL missing");
+  let pg; try { pg = await import("pg"); } catch { throw new Error("operator_misconfigured: pg_driver_not_installed"); }
+  const Pool = pg.Pool ?? pg.default?.Pool; const pool = new Pool({ connectionString: env.ZOZ_OPERATOR_DATABASE_URL, max: 2 });
+  return { query: (sql, params) => pool.query(sql, params), end: () => pool.end() };
+}
+export async function buildOperatorFromEnvAsync(env = process.env, opts = {}) {
+  if (env.ZOZ_OPERATOR_ENABLED !== "1") return null;
+  if (env.ZOZ_OPERATOR_STORE !== "postgres") return buildOperatorFromEnv(env, opts);
+  const client = opts.pgClient ?? await pgClientFromEnv(env);
+  const store = await openPgJobStore(client, { id: env.ZOZ_OPERATOR_TENANT_ID || "zoz-owner" });
+  return buildOperatorFromEnv(env, { ...opts, store, onClose: () => client.end?.() });
+}
+export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd(), fetchImpl, store: injected = null, onClose = null } = {}) {
   if (env.ZOZ_OPERATOR_ENABLED !== "1") return null;
   const need = ["META_WHATSAPP_APP_SECRET", "META_WHATSAPP_VERIFY_TOKEN", "META_WHATSAPP_PHONE_NUMBER_ID", "ZOZ_OPERATOR_OWNER_PHONE", "ZOZ_OPERATOR_OWNER_SESSION_EXPIRES"];
   const missing = need.filter((k) => !env[k]);
   if (missing.length) throw new Error(`operator_misconfigured: missing ${missing.join(", ")}`);
   const expiresAt = Date.parse(env.ZOZ_OPERATOR_OWNER_SESSION_EXPIRES);
   if (!Number.isFinite(expiresAt)) throw new Error("operator_misconfigured: bad session expiry");
-  const store = openFileJobStore(env.ZOZ_OPERATOR_STORE_PATH || path.join(env.ZOZ_DATA_DIR || ".data", "operator-state.json"), { lock: true });
+  const store = injected ?? openFileJobStore(env.ZOZ_OPERATOR_STORE_PATH || path.join(env.ZOZ_DATA_DIR || ".data", "operator-state.json"), { lock: true });
   const sender = env.META_WHATSAPP_ACCESS_TOKEN && env.META_GRAPH_API_VERSION
     ? createMetaSender({ accessToken: env.META_WHATSAPP_ACCESS_TOKEN, phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID, graphVersion: env.META_GRAPH_API_VERSION, fetchImpl })
     : createMockSender();
@@ -44,14 +59,16 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
   }
   op.providers = providers; op.budget = budget; op.scheduler = createScheduler(store, { tenantId: tenant.tenantId });
   maybeStartWorker(op, env);
-  op.executorKinds = Object.keys(executors);
+  op.executorKinds = Object.keys(executors); op.storeKind = injected ? "postgres" : "file"; op.onClose = onClose;
   op.unavailable = describeUnavailable(env);
   return op;
 }
 
 let cached;
-const getOperator = () => (cached === undefined ? (cached = buildOperatorFromEnv(process.env)) : cached);
-export function resetOperatorForTests() { if (cached?.workerTimer) clearInterval(cached.workerTimer); cached?.store?.close?.(); workerLoopOn = false; cached = undefined; }
+let building;
+const getOperator = async () => { if (cached !== undefined) return cached; building ??= buildOperatorFromEnvAsync(process.env).then((o) => (cached = o), (e) => { building = undefined; throw e; }); return building; };
+export function setOperatorForTests(op) { cached = op; building = undefined; }
+export function resetOperatorForTests() { building = undefined; cached?.onClose?.(); if (cached?.workerTimer) clearInterval(cached.workerTimer); cached?.store?.close?.(); workerLoopOn = false; cached = undefined; }
 
 let workerLoopOn = false;
 // Optional always-on loop for hosts that stay up. LOCAL/Preview only here; nothing starts it unless the env is set.
@@ -67,7 +84,7 @@ const json = (res, status, body) => { res.writeHead(status, { "content-type": "a
 
 export async function handleOperatorRequest(req, res, url) {
   let op;
-  try { op = getOperator(); } catch (e) { return json(res, 503, { error: "operator_misconfigured" }); }
+  try { op = await getOperator(); } catch (e) { return json(res, 503, { error: "operator_misconfigured" }); }
   if (!op) return json(res, 404, { error: "not found" });
   if (url.pathname === "/operator/whatsapp") {
     if (req.method === "GET") { const r = op.verifyChallenge(Object.fromEntries(url.searchParams)); res.writeHead(r.status, { "content-type": "text/plain" }); return res.end(r.body); }
@@ -92,7 +109,7 @@ export async function handleOperatorRequest(req, res, url) {
   if (url.pathname.startsWith("/operator/") && req.method === "GET") {
     if (!isAuthorized(req)) return sendUnauthorized(res);
     const now = Date.now();
-    if (url.pathname === "/operator/status") return json(res, 200, { health: op.store.health(now), unavailableExecutors: op.unavailable, limits: LIMITS, outboundAdapter: op.outbox.at(-1)?.adapter ?? null });
+    if (url.pathname === "/operator/status") return json(res, 200, { health: op.store.health(now), storeFatal: op.store.fatal ?? null, unavailableExecutors: op.unavailable, limits: LIMITS, outboundAdapter: op.outbox.at(-1)?.adapter ?? null });
     if (url.pathname === "/operator/jobs") {
       const state = url.searchParams.get("state"); const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 50));
       return json(res, 200, { jobs: op.store.list((j) => !state || j.state === state).slice(-limit).reverse().map(view) });
@@ -119,6 +136,13 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/notifications" && op.notifier) return json(res, 200, { notifications: op.notifier.list(url.searchParams.get("state")) });
     if (url.pathname === "/operator/notifications/health" && op.notifier) return json(res, 200, { health: op.notifier.health(now), note: "Pull transport: latency is the consumer's poll interval. Not an instant push." });
+    if (url.pathname === "/operator/readiness") {   // booleans only, never values
+      const has = (k) => Boolean(process.env[k]);
+      return json(res, 200, { closedByDefault: true, enabled: true, store: { kind: op.storeKind, fatal: op.store.fatal ?? null },
+        workerLoop: has("ZOZ_OPERATOR_WORKER_INTERVAL_MS") ? "configured" : "off (webhook drains in-band)", outboundAdapter: has("META_WHATSAPP_ACCESS_TOKEN") && has("META_GRAPH_API_VERSION") ? "meta (untested live)" : "MOCK_ADAPTER_NOT_WHATSAPP",
+        ingest: has("ZOZ_OPERATOR_INGEST_SECRET") ? "enabled" : "off", notifications: op.notifier ? "enabled" : "off", kill: getKill(op.store),
+        blockers: [!has("ZOZ_OPERATOR_WORKER_INTERVAL_MS") && "no always-on worker loop configured", op.storeKind === "file" && "file store needs a persistent disk and a single instance", !(has("META_WHATSAPP_ACCESS_TOKEN") && has("META_GRAPH_API_VERSION")) && "no real WhatsApp sender configured"].filter(Boolean) });
+    }
     if (url.pathname === "/operator/kill") return json(res, 200, { kill: getKill(op.store) });
     if (url.pathname === "/operator/providers") return json(res, 200, { providers: op.providers.status(), budget: op.budget.snapshot(), note: "Local ledger only: it does not prevent external charges." });
     if (url.pathname === "/operator/export") {   // read-only, works under any kill state
