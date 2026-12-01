@@ -21,9 +21,14 @@ create role authenticated;
 create role service_role;
 create table public.zoz_pro_company_tasks (
   id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null default '3361f235-cf85-4678-b7ab-87068f06c207',
   status text not null default 'queued',
   input jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now()
+  result jsonb,
+  error_message text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  started_at timestamptz
 );`;
 
 const db = PGlite ? new PGlite() : null;
@@ -141,6 +146,31 @@ test("4c. batch limits: enqueue takes at most its limit and claim never exceeds 
   assert.equal(claimed.length, 50, "claim caps at 50 even when asked for 500");
   assert.equal(new Set(claimed.map((r) => r.id)).size, 50, "no job is handed out twice in one claim");
   assert.equal((await claim({ limit: 500, owner: "worker-b" })).length, 10, "the remainder is claimed next");
+});
+
+test("4d. a task the company worker flipped to running before the pump looks still reaches the operator, and the pump never writes to it", opts, async () => {
+  await reset();
+  const taskId = await addTask();
+
+  // Exactly what cron job 10 does: zoz-company-agent run_next selects by owner_id + status='queued' (no source filter),
+  // then PATCHes that row to running. This happens before the pump's next tick.
+  await q("update zoz_pro_company_tasks set status = 'running', started_at = now(), updated_at = now() where id = $1", [taskId]);
+  const before = (await q("select to_jsonb(t) as row from zoz_pro_company_tasks t where id = $1", [taskId]))[0].row;
+
+  assert.equal(await enqueue(50), 1, "a task already running is still mirrored");
+  const job = (await q("select * from zoz_operator_jobs where source_task_id = $1", [taskId]))[0];
+  assert.equal(job.source_status, "running", "the job records the status the worker left behind");
+  assert.equal(job.payload.source, "whatsapp_inbound");
+
+  const claimed = await claim({ owner: "operator-worker" });
+  assert.equal(claimed.length, 1);
+  const done = await q("select zoz_operator_complete($1, 'draft', 900, 'external_comms_killed', $2) as r", [job.id, "operator-worker"]);
+  assert.equal(done[0].r, "succeeded");
+  assert.equal(await count("zoz_operator_outbox"), 1, "the operator still produces its draft");
+
+  const after = (await q("select to_jsonb(t) as row from zoz_pro_company_tasks t where id = $1", [taskId]))[0].row;
+  assert.deepEqual(after, before, "the pump never changes the source task: same status, same timestamps, same payload");
+  assert.equal(after.status, "running", "the company worker's claim is left exactly as it was");
 });
 
 test("5. claim leases a queued job once and leaves a live lease alone", opts, async () => {

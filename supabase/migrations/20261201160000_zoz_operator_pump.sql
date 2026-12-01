@@ -125,9 +125,17 @@ create or replace function public.zoz_operator_enqueue(
 declare n integer;
         max_age integer := greatest(60, least(604800, coalesce(p_max_age_seconds, 86400)));
 begin
-  -- status 'queued' OR 'running': cron job 10 (zoz-company-agent) claims these rows by owner + status with no source
-  -- filter, so a task can already be 'running' by the time the pump looks. Mirroring both means the operator still
-  -- sees it. The age window keeps a backlog or a first run from drafting notices for days-old messages.
+  -- status 'queued' OR 'running': cron job 10 (zoz-company-agent, every minute) runs a claim in the function body that
+  -- selects these rows by owner_id + status='queued' with NO input->>'source' filter and then flips the row to
+  -- 'running'. So a whatsapp_inbound task can already be 'running' by the time the pump looks, and a queued-only mirror
+  -- would lose it. The age window keeps a backlog or a first run from drafting notices for days-old messages.
+  --
+  -- Concurrency: two runs can call this at once. The unique index on source_task_id (and the partial one on
+  -- provider_message_id) turns the second insert into a no-op instead of an error, which is why ON CONFLICT DO NOTHING
+  -- has no target here. A concurrent uncommitted insert makes the second statement wait for the first and then skip; it
+  -- does not fail. Both runs order by created_at, so they contend in the same order and cannot deadlock on each other.
+  -- If it ever fails anyway, the pump records enqueue_failed and the next cron tick retries; nothing is lost because the
+  -- source rows are only read.
   with src as (
     select t.id, t.input, t.status, t.created_at
     from public.zoz_pro_company_tasks t
