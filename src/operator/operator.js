@@ -93,7 +93,7 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
       store.markProcessed(dedupeKey);
       return { rejected: "unverified_sender" };
     }
-    store.meta.lastOwnerInboundAt = Math.max(store.meta.lastOwnerInboundAt ?? 0, m.timestampMs ?? now); store.touch();
+    if (!m.viaIngest) { store.meta.lastOwnerInboundAt = Math.max(store.meta.lastOwnerInboundAt ?? 0, m.timestampMs ?? now); store.touch(); }   // a relay never opens the Meta 24 h window
     if (m.type !== "text") {
       store.markProcessed(dedupeKey);
       await say(null, now, "أستقبل أوامر نصية فقط حاليًا. لم يُنشأ شيء.");
@@ -201,10 +201,27 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     return { status: 200, body: { ok: true, results } };
   }
 
+  // Ingest of a WhatsApp-derived notice relayed by a trusted forwarder (NOT Meta). Separate secret, timestamped HMAC, owner-only,
+  // safe commands only: it can never approve anything and never extends the Meta service window.
+  async function handleIngest({ rawBody, headers = {}, now = Date.now() }) {
+    if (!tenant.ingestSecret) return { status: 404, body: { ok: false, error: "ingest_disabled" } };
+    const ts = Number(headers["x-zoz-timestamp"]), sig = headers["x-zoz-signature"];
+    if (!Number.isFinite(ts) || Math.abs(now - ts) > 5 * 60_000) return { status: 401, body: { ok: false, error: "stale_or_missing_timestamp" } };
+    if (!verifyMetaSignature(`${ts}.${rawBody}`, sig, tenant.ingestSecret)) return { status: 401, body: { ok: false, error: "invalid_signature" } };
+    let b; try { b = JSON.parse(rawBody); } catch { return { status: 400, body: { ok: false, error: "invalid_json" } }; }
+    const okStr = (x, n) => typeof x === "string" && x.length > 0 && x.length <= n;
+    if (!okStr(b.source, 40) || !okStr(b.messageId, 100) || !okStr(b.from, 30) || !okStr(b.text, 1000)) return { status: 400, body: { ok: false, error: "invalid_fields" } };
+    const lag = Number.isFinite(b.receivedAt) && b.receivedAt <= now ? now - b.receivedAt : null;
+    store.event("ingest_received", { source: b.source, sourceLagMs: lag });
+    if (parseApproval(b.text)) { store.event("ingest_refused", { reason: "approval_not_accepted_via_ingest" }); return { status: 200, body: { ok: true, results: [{ refused: "approval_not_accepted_via_ingest" }] } }; }
+    const r = await handleMessage({ id: `ingest:${b.source}:${b.messageId}`, from: b.from, type: "text", text: b.text, phoneNumberId: tenant.phoneNumberId, viaIngest: true }, now);
+    return { status: 200, body: { ok: true, results: [r] } };
+  }
+
   function verifyChallenge(query) {
     if (query["hub.mode"] === "subscribe" && tenant.verifyToken && query["hub.verify_token"] === tenant.verifyToken && query["hub.challenge"]) return { status: 200, body: String(query["hub.challenge"]) };
     return { status: 403, body: "forbidden" };
   }
 
-  return { store, outbox, followup, handleWebhook, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
+  return { store, outbox, followup, handleWebhook, handleIngest, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
 }

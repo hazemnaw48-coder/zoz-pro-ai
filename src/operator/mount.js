@@ -9,6 +9,7 @@ import { createBudget } from "./budget.js";
 import { createProviderRegistry, createLocalEngineProvider } from "./providers.js";
 import { createScheduler } from "./scheduler.js";
 import { defineAgent, assignJob, listAgents } from "./agents.js";
+import { createNotifier } from "./notify.js";
 import { setKill, getKill } from "./kill.js";
 import { exportBundle, toNdjson } from "./export.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
@@ -28,6 +29,7 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
     tenantId: env.ZOZ_OPERATOR_TENANT_ID || "zoz-owner",
     phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID, appSecret: env.META_WHATSAPP_APP_SECRET, verifyToken: env.META_WHATSAPP_VERIFY_TOKEN,
     getOwnerSession: () => ({ phone: env.ZOZ_OPERATOR_OWNER_PHONE, active: true, expiresAt }),
+    ingestSecret: env.ZOZ_OPERATOR_INGEST_SECRET || null,   // optional; ingest is 404 without it
   };
   const executors = createSafeExecutors({ repoRoot, store, env, fetchImpl });
   // ZOZ-owned engine: providers are swappable adapters. Only the local executors are registered here; Instinct is NOT registered
@@ -36,6 +38,10 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
   const providers = createProviderRegistry({ store, budget });
   providers.register(createLocalEngineProvider(executors));
   const op = createOperator({ tenant, executors, engine: providers, sender, store });
+  if (env.ZOZ_OPERATOR_NOTIFY_SECRET) {   // optional: ZOZ -> consumer notification outbox (pull). Endpoints are 404 without it.
+    const n = (k, d) => Number(env[k]) > 0 ? Number(env[k]) : d;
+    op.notifier = createNotifier(store, { secret: env.ZOZ_OPERATOR_NOTIFY_SECRET, maxAttempts: n("ZOZ_OPERATOR_NOTIFY_MAX_ATTEMPTS", 5), ackTimeoutMs: n("ZOZ_OPERATOR_NOTIFY_ACK_TIMEOUT_MS", 30_000) });
+  }
   op.providers = providers; op.budget = budget; op.scheduler = createScheduler(store, { tenantId: tenant.tenantId });
   maybeStartWorker(op, env);
   op.executorKinds = Object.keys(executors);
@@ -73,6 +79,13 @@ export async function handleOperatorRequest(req, res, url) {
       return json(res, r.status, r.status === 200 ? { ok: true } : r.body);
     }
   }
+  if (url.pathname === "/operator/ingest" && req.method === "POST") {
+    const chunks = []; let size = 0;
+    for await (const c of req) { size += c.length; if (size > 16_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
+    const r = await op.handleIngest({ rawBody: Buffer.concat(chunks).toString("utf8"), headers: req.headers });
+    if (r.status === 200 && !workerLoopOn) await op.drain(() => Date.now());
+    return json(res, r.status, r.body);
+  }
   const view = (j) => ({ id: j.id, assignee: j.assignee ?? null, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
     error: j.error, evidence: j.result?.evidence ?? [], createdAt: j.createdAt, updatedAt: j.updatedAt, nextRunAt: j.nextRunAt, leaseExpiresAt: j.leaseExpiresAt,
     approval: j.approval ? { status: j.approval.status, expiresAt: j.approval.expiresAt } : null }); // approval CODE is never exposed here
@@ -104,6 +117,8 @@ export async function handleOperatorRequest(req, res, url) {
       const after = Number(url.searchParams.get("after")) || 0, limit = Math.min(500, Math.max(1, Number(url.searchParams.get("limit")) || 100));
       return json(res, 200, { events: op.store.events.filter((e) => e.seq > after).slice(0, limit), lastSeq: op.store.eventSeq });
     }
+    if (url.pathname === "/operator/notifications" && op.notifier) return json(res, 200, { notifications: op.notifier.list(url.searchParams.get("state")) });
+    if (url.pathname === "/operator/notifications/health" && op.notifier) return json(res, 200, { health: op.notifier.health(now), note: "Pull transport: latency is the consumer's poll interval. Not an instant push." });
     if (url.pathname === "/operator/kill") return json(res, 200, { kill: getKill(op.store) });
     if (url.pathname === "/operator/providers") return json(res, 200, { providers: op.providers.status(), budget: op.budget.snapshot(), note: "Local ledger only: it does not prevent external charges." });
     if (url.pathname === "/operator/export") {   // read-only, works under any kill state
@@ -114,11 +129,20 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
-  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
+  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname.startsWith("/operator/notifications/") || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
     if (!isAuthorized(req)) return sendUnauthorized(res);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 8_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid_json" }); }
+    if (url.pathname.startsWith("/operator/notifications/")) {
+      if (!op.notifier) return json(res, 404, { error: "not found" });
+      const act = url.pathname.split("/").pop(); const nf = op.notifier;
+      if (act === "pull") { nf.heartbeat(String(b.consumer ?? "consumer")); return json(res, 200, { items: nf.lease(Date.now(), Math.min(50, Math.max(1, Number(b.limit) || 20))) }); }
+      if (act === "ack") { const r = nf.ack(String(b.id ?? ""), { result: b.result, consumer: b.consumer }); return json(res, r.ok ? 200 : 422, r); }
+      if (act === "replay") { const r = nf.replay(String(b.id ?? "")); return json(res, r.ok ? 200 : 422, r); }
+      if (act === "heartbeat") { nf.heartbeat(String(b.consumer ?? "consumer")); return json(res, 200, { ok: true }); }
+      return json(res, 404, { error: "not found" });
+    }
     if (url.pathname === "/operator/assign") { const r = assignJob(op.store, String(b.jobId ?? ""), String(b.agent ?? "")); return json(res, r.ok ? 200 : 422, r); }
     if (url.pathname === "/operator/agents") { try { return json(res, 200, { agent: defineAgent(op.store, b) }); } catch (e) { return json(res, 400, { error: String(e.message) }); } }
     if (url.pathname === "/operator/kill") {

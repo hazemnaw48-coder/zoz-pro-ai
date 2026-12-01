@@ -25,6 +25,7 @@ export class JobStore {
     this.meta = {};
     this.events = [];
     this.eventSeq = 0;
+    this.listeners = [];   // in-memory event subscribers (not persisted)
     this.onChange = null;
     this.opts = { maxAttempts, timeoutMs, backoffBaseMs, staleWorkerMs };
     this.seq = 0;
@@ -35,6 +36,7 @@ export class JobStore {
   event(type, data = {}, ts = Date.now()) {
     const e = { seq: ++this.eventSeq, ts, type, ...data };
     this.events.push(e);
+    for (const f of this.listeners) { try { f(e); } catch {} }
     if (this.events.length > 5000) this.events.splice(0, this.events.length - 5000);
     this.touch();
     return e;
