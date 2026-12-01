@@ -16,3 +16,6 @@
 - Model engines (Gemini via `analyze`) need `GEMINI_API_KEY` and permission to spend; the adapter exists in `executors.js`, untested against Google. No model provider is called by default (cap 0).
 - Billing control: nothing here caps real spend at a provider.
 - Restore is a library/CLI step (`importBundle`), deliberately not an HTTP endpoint on a live store.
+
+## Delegation to named agents (`agents.js`)
+`POST /operator/agents {name, kinds[], providers?[], enabled}` defines an agent; `POST /operator/assign {jobId, agent}` delegates an open job (queued, retry_wait, awaiting_approval) to it; `GET /operator/agents` lists them (`named`). An agent may only take its listed kinds and, if `providers` is set, only those providers run its jobs. Kill by name with `{scope:"agent", target:"<name>"}`. Assignment never bypasses the approval gate. State, `assignee` and an event `job_assigned` are durable and exported. All bearer-only, local.

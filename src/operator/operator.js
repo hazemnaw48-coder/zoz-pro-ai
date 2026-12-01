@@ -151,12 +151,17 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     store.heartbeat(workerId, now);
     for (const j of store.sweep(now)) await say(j, now);
     if (killed.execution(store)) return null;   // kill switch (all): nothing is claimed, jobs stay queued and durable
-    const job = store.claim(workerId, now);
-    if (!job) return null;
-    if (killed.agent(store, job.kind)) {   // this agent kind is stopped: put the job back untouched (no attempt consumed)
-      store.setState(job, "queued", now, { attempts: job.attempts - 1, nextRunAt: now + 30_000, workerId: null, leaseExpiresAt: null });
-      return null;
+    let job = null;
+    for (let i = 0; i < 50; i++) {   // a held job (killed agent) is put back and must not block the jobs behind it
+      const c = store.claim(workerId, now);
+      if (!c) return null;
+      if (killed.agent(store, c.kind, c.assignee)) {   // no attempt consumed; retried after 30 s
+        store.setState(c, "queued", now, { attempts: c.attempts - 1, nextRunAt: now + 30_000, workerId: null, leaseExpiresAt: null });
+        continue;
+      }
+      job = c; break;
     }
+    if (!job) return null;
     const blocked = gate(job);
     if (blocked) { store.setState(job, "failed", now, { error: blocked, workerId: null, leaseExpiresAt: null }); await say(job, now); return job; }
     const exec = engine ? (j, ctx) => engine.execute(j, ctx) : executors[job.kind];

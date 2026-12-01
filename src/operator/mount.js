@@ -8,6 +8,7 @@ import { createMockSender, createMetaSender } from "./senders.js";
 import { createBudget } from "./budget.js";
 import { createProviderRegistry, createLocalEngineProvider } from "./providers.js";
 import { createScheduler } from "./scheduler.js";
+import { defineAgent, assignJob, listAgents } from "./agents.js";
 import { setKill, getKill } from "./kill.js";
 import { exportBundle, toNdjson } from "./export.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
@@ -72,7 +73,7 @@ export async function handleOperatorRequest(req, res, url) {
       return json(res, r.status, r.status === 200 ? { ok: true } : r.body);
     }
   }
-  const view = (j) => ({ id: j.id, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
+  const view = (j) => ({ id: j.id, assignee: j.assignee ?? null, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
     error: j.error, evidence: j.result?.evidence ?? [], createdAt: j.createdAt, updatedAt: j.updatedAt, nextRunAt: j.nextRunAt, leaseExpiresAt: j.leaseExpiresAt,
     approval: j.approval ? { status: j.approval.status, expiresAt: j.approval.expiresAt } : null }); // approval CODE is never exposed here
   if (url.pathname.startsWith("/operator/") && req.method === "GET") {
@@ -93,7 +94,7 @@ export async function handleOperatorRequest(req, res, url) {
     if (url.pathname === "/operator/agents") {
       const h = op.store.health(now);
       return json(res, 200, { executors: op.executorKinds.map((k) => ({ kind: k, available: !op.unavailable[k], reason: op.unavailable[k] ?? null, limit: LIMITS[k] ?? null })),
-        workers: op.store.workerList(now), heartbeat: { alive: h.workerAlive, lastAt: h.lastHeartbeatAt } });
+        named: listAgents(op.store), workers: op.store.workerList(now), heartbeat: { alive: h.workerAlive, lastAt: h.lastHeartbeatAt } });
     }
     if (url.pathname === "/operator/approvals") {
       return json(res, 200, { pending: op.store.list((j) => j.state === "awaiting_approval").map(view),
@@ -113,11 +114,13 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
-  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill")) {
+  if (req.method === "POST" && (url.pathname === "/operator/events/ack" || url.pathname === "/operator/followup" || url.pathname === "/operator/kill" || url.pathname === "/operator/assign" || url.pathname === "/operator/agents")) {
     if (!isAuthorized(req)) return sendUnauthorized(res);
     const chunks = []; let size = 0;
     for await (const c of req) { size += c.length; if (size > 8_000) return json(res, 413, { error: "too_large" }); chunks.push(c); }
     let b; try { b = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid_json" }); }
+    if (url.pathname === "/operator/assign") { const r = assignJob(op.store, String(b.jobId ?? ""), String(b.agent ?? "")); return json(res, r.ok ? 200 : 422, r); }
+    if (url.pathname === "/operator/agents") { try { return json(res, 200, { agent: defineAgent(op.store, b) }); } catch (e) { return json(res, 400, { error: String(e.message) }); } }
     if (url.pathname === "/operator/kill") {
       try { return json(res, 200, { kill: setKill(op.store, { scope: b.scope, target: b.target, on: b.on !== false }) }); } catch (e) { return json(res, 400, { error: String(e.message) }); }
     }

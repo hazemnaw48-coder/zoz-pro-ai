@@ -4,6 +4,7 @@
 // Policy per provider: timeoutMs, retries (extra attempts inside one call, retryable errors only), circuit breaker
 // (open after `failureThreshold` consecutive failures, half-open after `cooldownMs`).
 import { killed } from "./kill.js";
+import { allowedProviders, getAgent } from "./agents.js";
 
 export const DEFAULT_POLICY = { timeoutMs: 60_000, retries: 1, retryDelayMs: 200, failureThreshold: 3, cooldownMs: 30_000 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -50,7 +51,13 @@ export function createProviderRegistry({ store, budget = null, clock = () => Dat
   // Pick providers in priority order; skip killed, circuit-open and over-budget ones; fail over on provider failure.
   async function execute(job) {
     const skipped = [];
+    if (job.assignee) {
+      const a = getAgent(store, job.assignee);
+      if (!a || !a.enabled || !a.kinds.includes(job.kind)) return { ok: false, retryable: false, error: `assignee_invalid:${job.assignee}` };
+    }
+    const allow = allowedProviders(store, job);
     for (const p of candidates(job.kind)) {
+      if (allow && !allow.includes(p.id)) continue;
       if (killed.provider(store, p.id)) { skipped.push(`${p.id}:killed`); continue; }
       if (!circuitAllows(p)) { skipped.push(`${p.id}:circuit_open`); continue; }
       if (p.available && !(await p.available())) { skipped.push(`${p.id}:unavailable`); continue; }
@@ -63,7 +70,7 @@ export function createProviderRegistry({ store, budget = null, clock = () => Dat
       skipped.push(`${p.id}:failed(${String(r?.error ?? "").slice(0, 40)})`);
       store.event("provider_failover", { jobId: job.id, from: p.id });
     }
-    return { ok: false, retryable: true, error: `no_provider_available [${skipped.join(", ") || "none_registered_for_" + job.kind}]` };
+    return { ok: false, retryable: true, error: `no_provider_available${job.assignee ? " for agent " + job.assignee : ""} [${skipped.join(", ") || "none_registered_for_" + job.kind}]` };
   }
   const api = { register, execute, candidates,
     status: () => [...providers.values()].map((p) => ({ id: p.id, label: p.label ?? p.id, kinds: p.kinds, priority: p.priority, killed: killed.provider(store, p.id), circuit: { ...circuit(p.id) } })) };

@@ -24,7 +24,7 @@ export const killed = {
   all: (s) => st(s).all,
   execution: (s) => st(s).all,
   provider: (s, id) => st(s).all || Boolean(st(s).providers[id]),
-  agent: (s, kind) => st(s).all || Boolean(st(s).agents[kind]),
+  agent: (s, kind, assignee = null) => st(s).all || Boolean(st(s).agents[kind]) || Boolean(assignee && st(s).agents[assignee]),
   scheduler: (s) => st(s).all || st(s).scheduler,
   externalComms: (s) => st(s).all || st(s).externalComms,
 };

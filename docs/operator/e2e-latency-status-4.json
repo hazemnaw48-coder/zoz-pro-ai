@@ -1,0 +1,68 @@
+{
+  "label": "LOCAL synthetic proof. MOCK_ADAPTER_NOT_WHATSAPP. Not Meta, not live.",
+  "adapter": "MOCK_ADAPTER_NOT_WHATSAPP",
+  "followupStatus": "sent",
+  "timeline": [
+    {
+      "step": "synthetic webhook POSTed",
+      "iso": "2026-12-01T08:10:19.293Z",
+      "msSinceArrival": -14
+    },
+    {
+      "step": "arrival (webhook_received)",
+      "iso": "2026-12-01T08:10:19.307Z",
+      "msSinceArrival": 0
+    },
+    {
+      "step": "job_created",
+      "iso": "2026-12-01T08:10:19.308Z",
+      "msSinceArrival": 1
+    },
+    {
+      "step": "worker running",
+      "iso": "2026-12-01T08:10:19.406Z",
+      "msSinceArrival": 99
+    },
+    {
+      "step": "processed (succeeded)",
+      "iso": "2026-12-01T08:10:19.407Z",
+      "msSinceArrival": 100
+    },
+    {
+      "step": "read (events_read ack)",
+      "iso": "2026-12-01T08:10:19.518Z",
+      "msSinceArrival": 211
+    },
+    {
+      "step": "automatic follow-up (followup_sent)",
+      "iso": "2026-12-01T08:10:19.527Z",
+      "msSinceArrival": 220
+    }
+  ],
+  "ms": {
+    "arrivalToProcessed": 100,
+    "processedToRead": 111,
+    "readToFollowup": 9,
+    "arrivalToFollowup": 220
+  },
+  "config": {
+    "workerLoopMs": 100,
+    "consumerPollMs": 200
+  },
+  "jobId": "J-0001",
+  "evidence": {
+    "jobId": "J-0001",
+    "ok": true,
+    "status": "sent",
+    "error": null
+  },
+  "lines": [
+    "2026-12-01T08:10:19.293Z  +  -14 ms  synthetic webhook POSTed",
+    "2026-12-01T08:10:19.307Z  +    0 ms  arrival (webhook_received)",
+    "2026-12-01T08:10:19.308Z  +    1 ms  job_created",
+    "2026-12-01T08:10:19.406Z  +   99 ms  worker running",
+    "2026-12-01T08:10:19.407Z  +  100 ms  processed (succeeded)",
+    "2026-12-01T08:10:19.518Z  +  211 ms  read (events_read ack)",
+    "2026-12-01T08:10:19.527Z  +  220 ms  automatic follow-up (followup_sent)"
+  ]
+}

@@ -14,6 +14,7 @@ import { createMockSender } from "../src/operator/senders.js";
 import { createProviderRegistry, createLocalEngineProvider, createInstinctProvider } from "../src/operator/providers.js";
 import { createBudget } from "../src/operator/budget.js";
 import { createScheduler } from "../src/operator/scheduler.js";
+import { defineAgent, assignJob, listAgents } from "../src/operator/agents.js";
 import { setKill } from "../src/operator/kill.js";
 import { exportBundle, importBundle, toNdjson } from "../src/operator/export.js";
 
@@ -23,7 +24,7 @@ const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), "op-prov-"));
 const fakeClock = (t = 1_000_000) => { const c = () => c.t; c.t = t; return c; };
 
 test("1. core modules have no Instinct dependency", () => {
-  for (const f of ["queue", "operator", "scheduler", "store-file", "store-pg", "export", "kill", "budget", "policy", "executors"]) {
+  for (const f of ["queue", "operator", "scheduler", "store-file", "store-pg", "export", "kill", "budget", "agents", "policy", "executors"]) {
     const src = fs.readFileSync(new URL(`../src/operator/${f}.js`, import.meta.url), "utf8");
     assert.ok(!/instinct/i.test(src.replace(/\/\/.*$/gm, "")), `${f}.js must not reference Instinct in code`);
   }
@@ -191,5 +192,43 @@ test("6. Instinct adapter disabled -> REAL alternate engine runs safe tasks; no 
   assert.equal(store.get("J-0005").result.provider, "instinct");
   assert.equal(new Set(store.list().map((j) => j.id)).size, 5);
   assert.ok(store.events.filter((e) => e.type === "job_state" && e.state === "succeeded").length === 5, "each job succeeded exactly once");
+  store.close?.();
+});
+
+test("7. delegation: job -> named agent; allow-listed providers only; kill by agent name; sensitive gate not bypassed; durable + exported", async () => {
+  const file = path.join(tmp(), "d.json"); let store = openFileJobStore(file);
+  const calls = [];
+  const mk = (s) => { const reg = createProviderRegistry({ store: s });
+    reg.register({ id: "A", kinds: ["status", "read"], priority: 1, invoke: async (j) => { calls.push("A:" + j.id); return { ok: true, evidence: ["a"] }; } });
+    reg.register({ id: "B", kinds: ["status", "read"], priority: 2, invoke: async (j) => { calls.push("B:" + j.id); return { ok: true, evidence: ["b"] }; } });
+    return createOperator({ tenant: { getOwnerSession: () => ({ phone: "+1555", active: true, expiresAt: 9e15 }) }, engine: reg, sender: createMockSender(), store: s }); };
+  let op = mk(store);
+  defineAgent(store, { name: "reader-bot", kinds: ["read"], providers: ["B"] });
+  assert.throws(() => defineAgent(store, { name: "Bad Name", kinds: ["read"] }));
+  const j1 = mkJob(store, "read", "r1"), j2 = mkJob(store, "status", "s1"), j3 = mkJob(store, "read", "r2");
+  assert.equal(assignJob(store, j1.id, "ghost").error, "agent_not_found");
+  assert.equal(assignJob(store, j2.id, "reader-bot").error, "agent_cannot_take_kind");
+  assert.equal(assignJob(store, "J-9999", "reader-bot").error, "job_not_found");
+  assert.ok(assignJob(store, j1.id, "reader-bot").ok); assert.ok(assignJob(store, j3.id, "reader-bot").ok);
+  setKill(store, { scope: "agent", target: "reader-bot" });
+  await op.drain(Date.now);
+  assert.equal(store.get(j3.id).state, "queued", "killed named agent: its jobs are held"); assert.deepEqual(calls, ["A:" + j2.id], "unassigned job unaffected");
+  setKill(store, { scope: "agent", target: "reader-bot", on: false });
+  store.close?.(); store = openFileJobStore(file); op = mk(store);   // restart: assignment + agent definition are durable
+  assert.equal(store.get(j1.id).assignee, "reader-bot"); assert.equal(listAgents(store)[0].open, 2);
+  calls.length = 0; await op.drain(() => Date.now() + 31_000);   // held jobs were re-queued 30 s ahead
+  assert.deepEqual(calls.sort(), ["B:" + j1.id, "B:" + j3.id].sort(), "allow-list: assigned jobs only ever use provider B");
+  assert.equal(assignJob(store, j1.id, "reader-bot").error, "job_not_assignable_in_state_succeeded");
+  const b = exportBundle(store); assert.equal(b.tables.jobs.find((j) => j.id === j1.id).assignee, "reader-bot"); assert.ok(b.tables.meta.agents["reader-bot"]);
+  assert.ok(store.events.some((e) => e.type === "job_assigned" && e.agent === "reader-bot"));
+  // sensitive jobs stay gated even when assigned
+  defineAgent(store, { name: "ops", kinds: ["merge"] });
+  const sens = store.create({ tenantId: "t", idempotencyKey: "m", text: "merge PR 1", klass: "sensitive", kind: "merge", state: "awaiting_approval", now: Date.now() }).job;
+  assert.ok(assignJob(store, sens.id, "ops").ok); await op.drain(Date.now);
+  assert.equal(store.get(sens.id).state, "awaiting_approval", "no execution without owner approval");
+  // provider unavailable for an agent -> explicit error naming the agent
+  defineAgent(store, { name: "locked", kinds: ["status"], providers: ["nope"] });
+  const j4 = mkJob(store, "status", "s9"); assignJob(store, j4.id, "locked"); await op.drain(Date.now);
+  assert.match(String(store.get(j4.id).error), /no_provider_available for agent locked/);
   store.close?.();
 });

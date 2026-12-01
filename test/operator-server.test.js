@@ -128,6 +128,10 @@ test("kill/export/providers endpoints: bearer-only; kill all stops execution, ex
     const pv = await (await fetch(base + "/operator/providers", { headers: bearer })).json();
     assert.equal(pv.providers[0].id, "local-executor"); assert.match(pv.note, /does not prevent external charges/);
     assert.equal((await (await fetch(base + "/operator/kill", { method: "POST", headers: bearer, body: JSON.stringify({ scope: "all", on: false }) })).json()).kill.all, false);
+    assert.equal((await fetch(base + "/operator/assign", { method: "POST", body: "{}" })).status, 401);
+    assert.equal((await fetch(base + "/operator/agents", { method: "POST", headers: bearer, body: JSON.stringify({ name: "ro", kinds: ["status"] }) })).status, 200);
+    assert.equal((await fetch(base + "/operator/assign", { method: "POST", headers: bearer, body: JSON.stringify({ jobId: "J-9999", agent: "ro" }) })).status, 422);
+    assert.equal((await (await fetch(base + "/operator/agents", { headers: bearer })).json()).named[0].name, "ro");
     await fetch(base + "/operator/tick", { method: "POST", headers: bearer });
     const st2 = await (await fetch(base + "/operator/status", { headers: bearer })).json();
     assert.ok((st2.health.counts.queued ?? 0) === 0 && st2.health.counts.succeeded > before, "resumes after un-kill");
