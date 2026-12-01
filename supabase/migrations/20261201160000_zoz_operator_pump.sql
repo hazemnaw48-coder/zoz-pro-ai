@@ -12,12 +12,17 @@
 --     limit and starve new rows forever) and mirrors with ON CONFLICT DO NOTHING, so a duplicate provider_message_id
 --     (a Meta redelivery) skips that one row instead of aborting the whole mirror.
 --   * explicit table grants to service_role and revokes from anon/authenticated instead of relying on schema defaults.
+--   * Review pass 3 (2026-12-01, after reading the live cron definitions): cron job 10 (zoz-company-agent) claims
+--     zoz_pro_company_tasks by owner_id + status='queued' with NO source filter, so it takes whatsapp_inbound tasks too
+--     and flips them to 'running' within a minute. The pump used to mirror only status='queued', so it lost any task the
+--     worker got to first. enqueue now mirrors queued OR running tasks, and both enqueue and claim carry a staleness
+--     window so a backlog (or a first run against history) cannot turn into a burst of late owner notices.
 --
 -- Rollback (reverse order):
 --   drop function public.zoz_operator_complete(uuid, text, integer, text, text);
 --   drop function public.zoz_operator_fail(uuid, text, integer, text);
---   drop function public.zoz_operator_claim(integer, integer, text, integer);
---   drop function public.zoz_operator_enqueue(integer);
+--   drop function public.zoz_operator_claim(integer, integer, text, integer, integer);
+--   drop function public.zoz_operator_enqueue(integer, integer);
 --   drop table public.zoz_operator_dead_letter, public.zoz_operator_followups, public.zoz_operator_outbox,
 --              public.zoz_operator_runs, public.zoz_operator_jobs, public.zoz_operator_kill;
 --
@@ -42,6 +47,8 @@ create table if not exists public.zoz_operator_jobs (
   id uuid primary key default gen_random_uuid(),
   source text not null default 'whatsapp_inbound',
   source_task_id uuid not null unique references public.zoz_pro_company_tasks(id) on delete cascade,
+  source_status text,
+  source_created_at timestamptz,
   provider_message_id text,
   conversation_id uuid,
   contact_id uuid,
@@ -59,6 +66,7 @@ create table if not exists public.zoz_operator_jobs (
 );
 create index if not exists zoz_operator_jobs_due_idx on public.zoz_operator_jobs (status, next_attempt_at);
 create index if not exists zoz_operator_jobs_lease_idx on public.zoz_operator_jobs (lease_expires_at) where status = 'leased';
+create index if not exists zoz_operator_jobs_stale_idx on public.zoz_operator_jobs (source_created_at) where status in ('queued','failed');
 create unique index if not exists zoz_operator_jobs_provider_msg_idx on public.zoz_operator_jobs (provider_message_id) where provider_message_id is not null;
 
 -- 3. Owner-facing drafts. Never sent by the pump.
@@ -110,21 +118,30 @@ create table if not exists public.zoz_operator_runs (
 );
 
 -- 7. Enqueue: mirror eligible tasks that have no job yet. Read-only on zoz_pro_company_tasks.
-create or replace function public.zoz_operator_enqueue(p_limit integer default 50)
-returns integer language plpgsql security definer set search_path = public as $$
+create or replace function public.zoz_operator_enqueue(
+  p_limit integer default 50,
+  p_max_age_seconds integer default 86400
+) returns integer language plpgsql security definer set search_path = public as $$
 declare n integer;
+        max_age integer := greatest(60, least(604800, coalesce(p_max_age_seconds, 86400)));
 begin
+  -- status 'queued' OR 'running': cron job 10 (zoz-company-agent) claims these rows by owner + status with no source
+  -- filter, so a task can already be 'running' by the time the pump looks. Mirroring both means the operator still
+  -- sees it. The age window keeps a backlog or a first run from drafting notices for days-old messages.
   with src as (
-    select t.id, t.input
+    select t.id, t.input, t.status, t.created_at
     from public.zoz_pro_company_tasks t
     where t.input->>'source' = 'whatsapp_inbound'
-      and t.status = 'queued'
+      and t.status in ('queued', 'running')
+      and t.created_at >= now() - make_interval(secs => max_age)
       and not exists (select 1 from public.zoz_operator_jobs j where j.source_task_id = t.id)
     order by t.created_at asc
     limit greatest(1, least(200, coalesce(p_limit, 50)))
   ), ins as (
-    insert into public.zoz_operator_jobs (source_task_id, provider_message_id, conversation_id, contact_id, channel_id, sender_phone, payload)
+    insert into public.zoz_operator_jobs (source_task_id, source_status, source_created_at, provider_message_id, conversation_id, contact_id, channel_id, sender_phone, payload)
     select src.id,
+           src.status,
+           src.created_at,
            nullif(src.input->>'source_provider_message_id', ''),
            case when src.input->>'conversation_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (src.input->>'conversation_id')::uuid end,
            case when src.input->>'contact_id' ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (src.input->>'contact_id')::uuid end,
@@ -143,10 +160,35 @@ create or replace function public.zoz_operator_claim(
   p_limit integer default 20,
   p_lease_seconds integer default 120,
   p_lease_owner text default 'edge-cron',
-  p_max_attempts integer default 4
+  p_max_attempts integer default 4,
+  p_stale_after_seconds integer default 86400
 ) returns setof public.zoz_operator_jobs language plpgsql security definer set search_path = public as $$
 declare cap integer := greatest(1, least(10, coalesce(p_max_attempts, 4)));
+        stale_after integer := greatest(60, least(604800, coalesce(p_stale_after_seconds, 86400)));
 begin
+  -- A job whose source task is older than the window is not worth an owner notice any more: bury it as stale instead
+  -- of handing it out. This is the backlog case (a long outage, or a first run against old rows), not the normal path.
+  with stale as (
+    select j.id
+    from public.zoz_operator_jobs j
+    where j.status in ('queued', 'failed')
+      and j.source_created_at is not null
+      and j.source_created_at < now() - make_interval(secs => stale_after)
+    for update skip locked
+  ), buried_stale as (
+    update public.zoz_operator_jobs j
+       set status = 'dead',
+           last_error_code = 'stale_task',
+           lease_owner = null,
+           lease_expires_at = null,
+           updated_at = now()
+      from stale s
+     where j.id = s.id
+    returning j.*
+  )
+  insert into public.zoz_operator_dead_letter (job_id, source_task_id, attempts, last_error_code, payload)
+  select id, source_task_id, attempts, last_error_code, payload from buried_stale
+  on conflict (job_id) do nothing;
   -- A run that dies after claiming leaves its rows 'leased'. When such a lease expires the job is due again, but only
   -- while it still has attempts left. Bury the exhausted ones first so a poison job cannot cycle forever.
   with expired as (
@@ -281,12 +323,12 @@ grant select, insert, update, delete on table public.zoz_operator_kill, public.z
       public.zoz_operator_outbox, public.zoz_operator_followups, public.zoz_operator_dead_letter,
       public.zoz_operator_runs to service_role;
 
-revoke all on function public.zoz_operator_enqueue(integer) from public, anon, authenticated;
-revoke all on function public.zoz_operator_claim(integer, integer, text, integer) from public, anon, authenticated;
+revoke all on function public.zoz_operator_enqueue(integer, integer) from public, anon, authenticated;
+revoke all on function public.zoz_operator_claim(integer, integer, text, integer, integer) from public, anon, authenticated;
 revoke all on function public.zoz_operator_complete(uuid, text, integer, text, text) from public, anon, authenticated;
 revoke all on function public.zoz_operator_fail(uuid, text, integer, text) from public, anon, authenticated;
-grant execute on function public.zoz_operator_enqueue(integer) to service_role;
-grant execute on function public.zoz_operator_claim(integer, integer, text, integer) to service_role;
+grant execute on function public.zoz_operator_enqueue(integer, integer) to service_role;
+grant execute on function public.zoz_operator_claim(integer, integer, text, integer, integer) to service_role;
 grant execute on function public.zoz_operator_complete(uuid, text, integer, text, text) to service_role;
 grant execute on function public.zoz_operator_fail(uuid, text, integer, text) to service_role;
 

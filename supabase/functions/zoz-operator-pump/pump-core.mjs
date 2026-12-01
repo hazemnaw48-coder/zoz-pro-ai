@@ -12,6 +12,8 @@ export const LIMITS = Object.freeze({
   leaseSeconds: 120,     // a claimed job is invisible to other runs for this long
   maxAttempts: 4,        // then dead-letter
   followupSeconds: 900,  // owner triage check-in after a job completes
+  maxAgeSeconds: 86400,  // only mirror source tasks newer than this (a backlog is not a burst of owner notices)
+  staleAfterSeconds: 86400, // a job whose source task is older than this is dead-lettered, not handed out
 });
 
 export const BACKOFF_SECONDS = Object.freeze([30, 120, 600, 1800]);
@@ -109,7 +111,9 @@ export async function runPump({
 
   const want = clampLimit(items, limits.maxItems);
   try {
-    summary.enqueued = Number(await rest.call("rpc/zoz_operator_enqueue", { method: "POST", body: JSON.stringify({ p_limit: want }) })) || 0;
+    summary.enqueued = Number(await rest.call("rpc/zoz_operator_enqueue", { method: "POST", body: JSON.stringify({
+      p_limit: want, p_max_age_seconds: limits.maxAgeSeconds,
+    }) })) || 0;
   } catch (e) {
     summary.stopped = "enqueue_failed"; summary.errors.push(String(e?.message ?? e).slice(0, 120)); summary.ms = clock() - t0; return summary;
   }
@@ -118,6 +122,7 @@ export async function runPump({
   try {
     jobs = await rest.call("rpc/zoz_operator_claim", { method: "POST", body: JSON.stringify({
       p_limit: want, p_lease_seconds: limits.leaseSeconds, p_lease_owner: leaseOwner, p_max_attempts: limits.maxAttempts,
+      p_stale_after_seconds: limits.staleAfterSeconds,
     }) });
   } catch (e) {
     summary.stopped = "claim_failed"; summary.errors.push(String(e?.message ?? e).slice(0, 120)); summary.ms = clock() - t0; return summary;

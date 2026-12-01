@@ -28,7 +28,7 @@ function startMockRest(state) {
     let body = {};
     try { body = raw ? JSON.parse(raw) : {}; } catch { body = {}; }
     const url = new URL(req.url, "http://127.0.0.1");
-    calls.push({ method: req.method, path: url.pathname });
+    calls.push({ method: req.method, path: url.pathname, body });
     const send = (status, data) => { res.writeHead(status, { "content-type": "application/json" }); res.end(data === undefined ? "" : JSON.stringify(data)); };
     const p = url.pathname;
     const now = () => Date.now();
@@ -198,6 +198,11 @@ test("4. a normal run mirrors, claims, drafts and follows up without sending any
     assert.ok(!o.body.includes("201222748475"));
   }
   assert.equal(h.state.runs.length, 1, "one run row recorded");
+  const enq = h.rest.calls.find((c) => c.path.endsWith("/rpc/zoz_operator_enqueue"));
+  const clm = h.rest.calls.find((c) => c.path.endsWith("/rpc/zoz_operator_claim"));
+  assert.equal(enq.body.p_max_age_seconds, 86400, "the mirror carries the age window");
+  assert.equal(clm.body.p_stale_after_seconds, 86400, "the claim carries the staleness window");
+  assert.equal(clm.body.p_max_attempts, 4);
   assert.ok(h.hosts.every((x) => x.startsWith("127.0.0.1")), "no external host was contacted");
 });
 

@@ -36,10 +36,10 @@ async function reset() {
   await db.exec("update zoz_operator_kill set engaged = true;");
 }
 
-async function addTask({ msgId = null, status = "queued", source = "whatsapp_inbound", text = "where is my order" } = {}) {
+async function addTask({ msgId = null, status = "queued", source = "whatsapp_inbound", text = "where is my order", ageSeconds = 0 } = {}) {
   const input = { source, sender_phone: "+201222748475", customer_message: text, classification: "needs_context" };
   if (msgId) input.source_provider_message_id = msgId;
-  const r = await q("insert into zoz_pro_company_tasks (status, input) values ($1, $2::jsonb) returning id", [status, JSON.stringify(input)]);
+  const r = await q("insert into zoz_pro_company_tasks (status, input, created_at) values ($1, $2::jsonb, now() - make_interval(secs => $3)) returning id", [status, JSON.stringify(input), ageSeconds]);
   return r[0].id;
 }
 
@@ -67,31 +67,34 @@ test("1. the migration applies cleanly and seeds the kill switch engaged", opts,
 
 test("2. only the service role may execute the pump functions or read its tables", opts, async () => {
   for (const [role, expected] of [["anon", false], ["authenticated", false], ["service_role", true]]) {
-    const fn = await q("select has_function_privilege($1, 'public.zoz_operator_claim(integer,integer,text,integer)', 'execute') as ok", [role]);
+    const fn = await q("select has_function_privilege($1, 'public.zoz_operator_claim(integer,integer,text,integer,integer)', 'execute') as ok", [role]);
     assert.equal(fn[0].ok, expected, `${role} execute on zoz_operator_claim`);
     const tbl = await q("select has_table_privilege($1, 'public.zoz_operator_jobs', 'select') as ok", [role]);
     assert.equal(tbl[0].ok, expected, `${role} select on zoz_operator_jobs`);
   }
-  for (const sig of ["zoz_operator_enqueue(integer)", "zoz_operator_complete(uuid,text,integer,text,text)", "zoz_operator_fail(uuid,text,integer,text)"]) {
+  for (const sig of ["zoz_operator_enqueue(integer,integer)", "zoz_operator_complete(uuid,text,integer,text,text)", "zoz_operator_fail(uuid,text,integer,text)"]) {
     const fn = await q(`select has_function_privilege('anon', 'public.${sig}', 'execute') as ok`);
     assert.equal(fn[0].ok, false, `anon must not execute ${sig}`);
   }
 });
 
-test("3. enqueue mirrors only queued whatsapp_inbound tasks, once, and does not starve behind them", opts, async () => {
+test("3. enqueue mirrors whatsapp_inbound tasks that are queued or already running, once, without starving behind them", opts, async () => {
   await reset();
   await addTask();
   await addTask();
-  await addTask({ status: "running" });
-  await addTask({ source: "manual" });
+  await addTask({ status: "running" });   // cron job 10 (zoz-company-agent) claims by owner+status with no source filter,
+  await addTask({ source: "manual" });    // so a whatsapp_inbound task can already be 'running' when the pump looks
 
-  assert.equal(await enqueue(50), 2, "two eligible tasks mirrored");
+  assert.equal(await enqueue(50), 3, "queued and running whatsapp_inbound tasks are mirrored, other sources are not");
   assert.equal(await enqueue(50), 0, "a second mirror adds nothing");
-  assert.equal(await count("zoz_operator_jobs"), 2);
-  const j = (await q("select * from zoz_operator_jobs limit 1"))[0];
+  assert.equal(await count("zoz_operator_jobs"), 3);
+  const j = (await q("select * from zoz_operator_jobs order by source_status limit 1"))[0];
   assert.equal(j.source, "whatsapp_inbound");
   assert.equal(j.status, "queued");
   assert.equal(j.attempts, 0);
+  assert.ok(j.source_created_at instanceof Date, "the source task's age is carried on the job");
+  const running = (await q("select * from zoz_operator_jobs where source_status = 'running'"));
+  assert.equal(running.length, 1, "a task the worker already took is still mirrored");
 
   // Regression: a backlog of already-mirrored tasks used to fill the limit, so new rows were never reached.
   await reset();
@@ -108,6 +111,36 @@ test("4. a duplicate provider message id is skipped instead of aborting the whol
   assert.equal(await count("zoz_operator_jobs"), 1);
   const ids = await q("select provider_message_id from zoz_operator_jobs");
   assert.deepEqual(ids.map((r) => r.provider_message_id), ["wamid.DUP"]);
+});
+
+test("4b. a task older than the age window is not mirrored, and a stale job is dead-lettered instead of drafted", opts, async () => {
+  await reset();
+  await addTask({ ageSeconds: 3 * 86400 });
+  await addTask();
+  assert.equal(await enqueue(50), 1, "only the fresh task is mirrored");
+
+  // A job whose source task has aged out (a long outage, or a backlog) must not become a late owner notice.
+  await q("update zoz_operator_jobs set source_created_at = now() - interval '3 days'");
+  const claimed = await claim({ owner: "worker-a" });
+  assert.equal(claimed.length, 0, "a stale job is not handed out");
+  const j = (await q("select * from zoz_operator_jobs limit 1"))[0];
+  assert.equal(j.status, "dead");
+  assert.equal(j.last_error_code, "stale_task");
+  assert.equal(await count("zoz_operator_dead_letter"), 1);
+  assert.equal(await count("zoz_operator_outbox"), 0);
+});
+
+test("4c. batch limits: enqueue takes at most its limit and claim never exceeds 50", opts, async () => {
+  await reset();
+  for (let i = 0; i < 60; i++) await addTask();
+  assert.equal(await enqueue(5), 5, "enqueue honours the limit it was given");
+  assert.equal(await enqueue(500), 55, "and mirrors the rest on the next call");
+  assert.equal(await count("zoz_operator_jobs"), 60);
+
+  const claimed = await claim({ limit: 500, owner: "worker-a" });
+  assert.equal(claimed.length, 50, "claim caps at 50 even when asked for 500");
+  assert.equal(new Set(claimed.map((r) => r.id)).size, 50, "no job is handed out twice in one claim");
+  assert.equal((await claim({ limit: 500, owner: "worker-b" })).length, 10, "the remainder is claimed next");
 });
 
 test("5. claim leases a queued job once and leaves a live lease alone", opts, async () => {

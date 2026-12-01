@@ -29,7 +29,7 @@ export function health(env) {
     auth_ready: Boolean(env.OPERATOR_PUMP_SECRET),
     outbound: "disabled",
     emergency_stop_default: true,
-    limits: { maxItems: LIMITS.maxItems, maxItemsCap: LIMITS.maxItemsCap, maxRuntimeMs: LIMITS.maxRuntimeMs, leaseSeconds: LIMITS.leaseSeconds, maxAttempts: LIMITS.maxAttempts },
+    limits: { maxItems: LIMITS.maxItems, maxItemsCap: LIMITS.maxItemsCap, maxRuntimeMs: LIMITS.maxRuntimeMs, leaseSeconds: LIMITS.leaseSeconds, maxAttempts: LIMITS.maxAttempts, maxAgeSeconds: LIMITS.maxAgeSeconds, staleAfterSeconds: LIMITS.staleAfterSeconds },
   };
 }
 

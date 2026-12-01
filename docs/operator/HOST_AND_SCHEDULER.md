@@ -45,3 +45,19 @@ So: there is an existing scheduler and it needs no new resource, but the **proce
 - The six Meta secrets (see `META_CREDENTIALS_STATUS.md`) — without them the webhook and the sender are both dead, and a scheduler would only poll an empty queue.
 - The operator's own store: file store needs a disk; Postgres store needs the proposed migration applied with the owner's approval.
 - The pump token (`ZOZ_PRO_CONTROL_TOKEN`) stored in Supabase Vault as `zoz_operator_pump_secret` so the cron command never contains a literal secret.
+
+## Re-check of linked accounts, 2026-12-01 15:14 EET (read-only, nothing created or changed)
+
+What I could read, and how:
+
+- **GitHub, public API**: the repo's checks include `Workers Builds: zoz-pro-ai` from the Cloudflare Workers and Pages app, so a **Cloudflare Workers service named `zoz-pro-ai` is linked to this repo** (account `6e0ed46d7751a50e2ac8cc71e7c708f2`, production environment, script `zoz-pro-ai`). Every build on this branch fails (build id `5796b632-5320-432e-b5bd-d1ffa4e50727` on head `3f8796c`). The repo has **no `wrangler.toml`**, so the service is configured only in the Cloudflare dashboard and its build has no worker entry to deploy. That failure is not caused by this branch.
+- **Repo**: `vercel.json` declares a **Vercel cron** at `/api/cron/heartbeat`, schedule `0 3 * * *` (daily, 03:00). A Vercel project is linked and its preview check passes. `cloudbuild.yaml` is a Cloud Run deploy template, not evidence of a deployed service. No `render.yaml`, no Render references.
+- **Supabase Management API** (read token): eight active cron jobs, `pg_cron 1.6.4`, `pg_net 0.20.4`. This is the only scheduler proven to be running.
+
+What I could not read, and what is missing:
+
+- **Cloudflare**: no integration or token in my tool surface (I have no Cloudflare, Render, Vercel or GCP connector). Enumerating Workers, Triggers, Cron Triggers or secret **names** needs a Cloudflare API token with Workers read. I did not guess at what is deployed there; the only fact above is what GitHub reports.
+- **Render**: nothing in the repo and no token, so I cannot say whether a Render service exists in the account. A Render API key would be needed.
+- **GCP / Cloud Run**: `cloudbuild.yaml` is a template; no token, so no service inventory.
+
+Shortest free/existing option: the **existing Supabase pg_cron + pg_net calling the Edge Function** (`supabase/functions/zoz-operator-pump`). It creates no resource, costs nothing extra, and is already the pattern of the eight live jobs. The Vercel cron is daily only, which cannot drive a per-minute pump, and the Cloudflare Worker has no deployable entry in the repo. The only blocker for the pump is the owner's approval to apply its migration and deploy the function; nothing else is missing.
