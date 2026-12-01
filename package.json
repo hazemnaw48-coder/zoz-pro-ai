@@ -13,7 +13,7 @@
     "executor": "node scripts/codex-executor.mjs",
     "test:control": "node --test test/control.test.js",
     "test:server": "node --test test/server.test.js",
-    "test:operator": "node --test test/operator.test.js test/operator-durable.test.js test/operator-server.test.js test/operator-pg.test.js test/operator-e2e-latency.test.js test/operator-pg-store.test.js test/operator-provider.test.js test/operator-e2e-process.test.js test/operator-ingest.test.js test/operator-notify.test.js test/operator-mount-pg.test.js test/operator-router.test.js",
+    "test:operator": "node --test test/operator.test.js test/operator-durable.test.js test/operator-server.test.js test/operator-pg.test.js test/operator-e2e-latency.test.js test/operator-pg-store.test.js test/operator-provider.test.js test/operator-e2e-process.test.js test/operator-ingest.test.js test/operator-notify.test.js test/operator-mount-pg.test.js test/operator-router.test.js test/operator-router-fixtures.test.js",
     "e2e:operator": "node scripts/operator-e2e.mjs",
     "e2e:operator:process": "node scripts/operator-e2e-process.mjs"
   },
