@@ -2,6 +2,8 @@
 
 Labels: LOCAL = proven by tests/process runs here. SIMULATED = mock sender or synthetic Meta payload. LIVE = none. Nothing in this repo has run against Meta, a real host or Supabase.
 
+Scheduled pump (2026-12-01): it is a Supabase Edge Function (Deno) at `supabase/functions/zoz-operator-pump`, not a Node worker, with a PROPOSED migration that is not applied and a function that is not deployed. The Node host rows below describe the request-path operator and the optional Node worker loop, which the Edge Function decision replaces for scheduling. See `docs/WHATSAPP_OPERATOR.md`.
+
 ## Requirement matrix (HEAD at the time of writing)
 | need | where | state |
 |---|---|---|

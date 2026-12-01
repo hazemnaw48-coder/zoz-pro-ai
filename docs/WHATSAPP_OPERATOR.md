@@ -2,6 +2,20 @@
 
 Status: local/branch only. Mounted in `src/server.js` behind `ZOZ_OPERATOR_ENABLED=1` (off by default, 404 otherwise), no deployment, no production worker, no outbound messages unless a `sender` is injected.
 
+## Current architecture (2026-12-01). Read this before running anything.
+
+There are two separate things in this repo, and the difference matters:
+
+1. **The request-path operator** (this document, `src/operator/*`, Node): the webhook handler, queue, approvals, executors and the file or Postgres store. It runs in-process with `src/server.js` and drains in-band. It is LOCAL only. Its file store needs a disk and a single writer; `docs/operator/proposed_migration_zoz_operator_state.sql` is a proposal, not applied.
+2. **The scheduled pump**: the owner chose the free Supabase path, so this is **not** a Node worker. It is a Supabase Edge Function (Deno) at `supabase/functions/zoz-operator-pump`, driven by the existing pg_cron + pg_net, with its own tables and functions in `supabase/migrations/20261201160000_zoz_operator_pump.sql`. That migration is **PROPOSED and NOT APPLIED**, the function is **not deployed**, no cron job exists and no secret has been created. See `supabase/functions/zoz-operator-pump/README.md`.
+
+Consequences for anyone reading older notes here or in `docs/operator/`:
+
+- **Do not apply `docs/operator/proposed_migration_zoz_operator_jobs.sql`.** It is the earlier Node-store design, it is superseded, and it reuses the table name `zoz_operator_jobs` with a different shape, so applying it would silently collide with the Edge Function migration.
+- **Do not run a Node worker as the pump.** The always-on Node host question is closed by the Edge Function decision; no Node worker should be started for it.
+- There is **no `deno.lock`** in the repo (a stray one was committed by mistake and removed; it is now ignored).
+- The ZOZ -> Instinct events path (outbox, signed notifications, the Instinct-side consumer, stages and measured poll latency) is in `docs/operator/INSTINCT_EVENTS_PATH.md`. It is local only: there is no live Instinct inbound path.
+
 ## Flow
 Meta webhook (signed) -> `verifyMetaSignature` -> `extractMessages` -> sender check against the owner session (phone match, session active, not expired; any other sender gets no job and no reply) -> idempotency by `tenant:wamid` -> `parseApproval` / `classifyCommand` -> job (`J-0001`...) -> queue -> executor registry -> evidence check -> WhatsApp status message.
 

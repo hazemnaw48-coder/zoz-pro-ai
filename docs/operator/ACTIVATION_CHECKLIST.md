@@ -5,7 +5,7 @@ Current state: code on branch only. `/operator/*` answers 404 unless `ZOZ_OPERAT
 ## Decisions for the owner
 1. Number/trigger: the business number +20 12 22748475 is in coexistence via Peach. Owner commands would come from his personal number TO that business number. Decide: use that, or a separate command number, or a distinct trigger prefix. Meta must confirm the same number can serve app and API before any webhook is enabled.
 2. Owner session design: today a fixed owner phone + explicit expiry from env. Decide whether to bind to the Supabase owner login instead.
-3. Durable storage: local JSON file (single instance, needs a persistent disk; Cloud Run scale-to-zero and Vercel serverless do NOT keep it) or the proposed Supabase tables (`docs/operator/proposed_migration_zoz_operator_jobs.sql`, needs owner approval to apply to Preview first, then production).
+3. Durable storage: the scheduled pump's storage is now the Supabase tables in `supabase/migrations/20261201160000_zoz_operator_pump.sql` (PROPOSED, not applied; needs owner approval). The older `docs/operator/proposed_migration_zoz_operator_jobs.sql` is superseded and must not be applied: its `zoz_operator_jobs` table has a different shape and would collide. The request-path operator still uses the local JSON file store (single instance, needs a persistent disk; Cloud Run scale-to-zero and Vercel serverless do NOT keep it).
 4. Which unavailable executors to wire (analyze, build_branch, preview) and with what credentials/scope.
 5. Hosting: where `/operator/whatsapp` runs publicly (a public HTTPS URL is required by Meta).
 6. Executors for sensitive kinds stay unwired; each needs its own explicit approval design.
@@ -28,4 +28,4 @@ Current state: code on branch only. `/operator/*` answers 404 unless `ZOZ_OPERAT
 - Single writer: the store uses an optimistic version guard. On a conflict or write failure `store.fatal` is set, the operator claims no more jobs, `/operator/status` shows `storeFatal`. Restart to recover.
 - `GET /operator/readiness` (bearer): booleans/labels only, no secret values, plus a blockers list.
 - Migration is proposed only: `docs/operator/proposed_migration_zoz_operator_state.sql` (the store also self-creates the table on open; apply the file first if you want the DB role to lack DDL rights).
-- Still required for a real worker: an always-on host (Cloud Run request scaling runs no loop between requests), real DB credentials from the owner, a real WhatsApp sender.
+- No always-on host is needed for the pump any more: it is a Supabase Edge Function called by the existing pg_cron job (not deployed, migration not applied). Still required before anything is live: the owner's approval to apply the migration and deploy the function, the `OPERATOR_PUMP_SECRET` and Vault secret, a real WhatsApp sender, and the Meta credential names that are still absent.
