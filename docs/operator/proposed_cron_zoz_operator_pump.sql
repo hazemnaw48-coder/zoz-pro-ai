@@ -1,0 +1,32 @@
+-- PROPOSED ONLY — NOT APPLIED. Adding this job is a change to the production database and needs the owner's go-ahead.
+-- Pattern copied from the jobs already running in this project (cron.job ids 6, 7, 10): pg_cron -> pg_net -> an HTTP endpoint,
+-- with the bearer token kept in Supabase Vault so no literal secret sits in cron.job.
+--
+-- Prerequisites (all must be true before running this):
+--   1. A hosted operator endpoint that answers POST /operator/zoz-link/pump, with ZOZ_PRO_CONTROL_TOKEN set there.
+--   2. Its token stored in Vault:
+--        select vault.create_secret('<token>', 'zoz_operator_pump_secret', 'bearer for the ZOZ operator pump');
+--   3. ZOZ_LINK_SUPABASE_URL and ZOZ_LINK_SUPABASE_KEY set on the operator so the pump has a link to read.
+--
+-- Rollback: select cron.unschedule('zoz_operator_pump');
+--
+-- select cron.schedule(
+--   'zoz_operator_pump',
+--   '* * * * *',
+--   $$
+--   select net.http_post(
+--     url := 'https://<operator-host>/operator/zoz-link/pump',
+--     headers := jsonb_build_object(
+--       'Content-Type', 'application/json',
+--       'Authorization', 'Bearer ' || (select decrypted_secret from vault.decrypted_secrets where name = 'zoz_operator_pump_secret' limit 1)
+--     ),
+--     body := '{"limit":20}'::jsonb,
+--     timeout_milliseconds := 20000
+--   );
+--   $$
+-- );
+--
+-- Notes:
+-- * One minute is the cadence of the existing job 10; anything faster buys nothing because the pump reads stored tasks.
+-- * The pump is read-only unless ZOZ_LINK_ALLOW_DRAFTS=1, in which case it writes owner-approval drafts and still sends nothing.
+-- * Do not add this while meta_webhook_ready is false: it would poll an empty inbox every minute for no reason.
