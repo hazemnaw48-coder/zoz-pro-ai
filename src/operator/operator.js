@@ -5,6 +5,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { classifyCommand, normalizePhone, parseApproval, actionHash, SAFE_KINDS } from "./policy.js";
 import { JobStore, newCode, isTerminal } from "./queue.js";
 import { formatJobMessage } from "./format.js";
+import { createRouter } from "./router.js";
 
 const DAY = 86_400_000;
 const APPROVAL_TTL_MS = 30 * 60_000;
@@ -191,14 +192,15 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     for (let i = 0; i < maxSteps; i++) if (!(await runOnce(clock()))) break;
   }
 
+  const router = createRouter({ store, cfg: { tenantId: tenant.tenantId, phoneNumberId: tenant.phoneNumberId, supportPhones: tenant.supportPhones ?? [], isOwner: (from, now) => senderVerified(from, now) }, handleOwnerMessage: (m, now) => handleMessage(m, now) });
+
   async function handleWebhook({ rawBody, headers = {}, now = Date.now() }) {
     const sig = headers["x-hub-signature-256"];
     if (!verifyMetaSignature(rawBody, sig, tenant.appSecret)) return { status: 401, body: { ok: false, error: "invalid_signature" } };
     let payload;
     try { payload = JSON.parse(rawBody); } catch { return { status: 400, body: { ok: false, error: "invalid_json" } }; }
     store.event("webhook_received", { messages: extractMessages(payload).length });
-    const results = [];
-    for (const m of extractMessages(payload)) results.push(await handleMessage(m, now));
+    const results = await router.routePayload(payload, now);   // every event goes through the route table; only owner_command can create jobs
     return { status: 200, body: { ok: true, results } };
   }
 
@@ -215,6 +217,8 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     const lag = Number.isFinite(b.receivedAt) && b.receivedAt <= now ? now - b.receivedAt : null;
     store.event("ingest_received", { source: b.source, sourceLagMs: lag });
     if (parseApproval(b.text)) { store.event("ingest_refused", { reason: "approval_not_accepted_via_ingest" }); return { status: 200, body: { ok: true, results: [{ refused: "approval_not_accepted_via_ingest" }] } }; }
+    const iroute = router.ingestRouteFor(b.source);
+    if (iroute !== "owner_command") return { status: 200, body: { ok: true, results: [router.recordIngest(iroute, b, now)] } };
     const r = await handleMessage({ id: `ingest:${b.source}:${b.messageId}`, from: b.from, type: "text", text: b.text, phoneNumberId: tenant.phoneNumberId, viaIngest: true }, now);
     return { status: 200, body: { ok: true, results: [r] } };
   }
@@ -224,5 +228,5 @@ export function createOperator({ tenant, executors = {}, engine = null, sender =
     return { status: 403, body: "forbidden" };
   }
 
-  return { store, outbox, followup, handleWebhook, handleIngest, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
+  return { store, outbox, followup, router, handleWebhook, handleIngest, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
 }

@@ -44,6 +44,7 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
     tenantId: env.ZOZ_OPERATOR_TENANT_ID || "zoz-owner",
     phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID, appSecret: env.META_WHATSAPP_APP_SECRET, verifyToken: env.META_WHATSAPP_VERIFY_TOKEN,
     getOwnerSession: () => ({ phone: env.ZOZ_OPERATOR_OWNER_PHONE, active: true, expiresAt }),
+    supportPhones: String(env.ZOZ_OPERATOR_SUPPORT_PHONES || "").split(",").map((x) => x.trim()).filter(Boolean),   // optional allow-list for the support route
     ingestSecret: env.ZOZ_OPERATOR_INGEST_SECRET || null,   // optional; ingest is 404 without it
   };
   const executors = createSafeExecutors({ repoRoot, store, env, fetchImpl });
@@ -136,6 +137,7 @@ export async function handleOperatorRequest(req, res, url) {
     }
     if (url.pathname === "/operator/notifications" && op.notifier) return json(res, 200, { notifications: op.notifier.list(url.searchParams.get("state")) });
     if (url.pathname === "/operator/notifications/health" && op.notifier) return json(res, 200, { health: op.notifier.health(now), note: "Pull transport: latency is the consumer's poll interval. Not an instant push." });
+    if (url.pathname === "/operator/routes") return json(res, 200, op.router.summary());
     if (url.pathname === "/operator/readiness") {   // booleans only, never values
       const has = (k) => Boolean(process.env[k]);
       return json(res, 200, { closedByDefault: true, enabled: true, store: { kind: op.storeKind, fatal: op.store.fatal ?? null },
