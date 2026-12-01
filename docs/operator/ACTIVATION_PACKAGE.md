@@ -1,24 +1,24 @@
-# Operator pump activation package (prepared, NOT executed)
+# Operator pump activation record (steps 1 to 5 EXECUTED LIVE, step 6 NOT executed)
 
-Nothing in this file has been run. Every operation below is a production change on project `oxyzxbkwhafzaztraowc` and
-needs one explicit grouped approval from the owner. Steps 1 to 5 are inert on their own: the kill table is seeded
-`engaged` for scope `all`, so the function answers `emergency_stop_all` and writes nothing until step 6.
+Project `oxyzxbkwhafzaztraowc`. Kill scopes `all`, `external_comms` and `spend` are all engaged, so the pump answers
+`emergency_stop_all` and processes nothing. Step 6 below was not run.
 
-## State read on 2026-12-01 15:16 EET (read-only)
+## LIVE state, verified 2026-12-01 16:21 to 16:23 EET
 
-| fact | value |
+| item | value |
 | --- | --- |
-| project | `oxyzxbkwhafzaztraowc`, ACTIVE_HEALTHY |
-| pg_cron / pg_net / vault | 1.6.4 / 0.20.4 / 0.3.1, installed |
-| active cron jobs | 8 (ids 6, 7, 10, 11, 12, 13, 14, 16), none named `zoz_operator_pump` |
-| `zoz_pro_company_tasks` columns | `id uuid`, `owner_id uuid`, `status text`, `input jsonb`, `created_at timestamptz`, `updated_at`, `started_at`, `result jsonb`, `error_message` |
-| function secret names | 15, including `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`; **no `OPERATOR_PUMP_SECRET`**, no `META_WHATSAPP_*` |
-| Vault secret names | 15, including `zoz_autopilot_secret`; **no `zoz_operator_pump_secret`** |
-| pump function | not deployed |
-| pump tables and functions | do not exist (migration never applied) |
+| migration | `20261201132636_zoz_operator_pump` applied (in `supabase_migrations.schema_migrations`); 4 functions `zoz_operator_claim/complete/enqueue/fail` exist; claim has `p_stale_after_seconds` |
+| tables | `zoz_operator_jobs`, `_outbox`, `_runs`, `_dead_letter` all 0 rows; kill scopes `all`, `external_comms`, `spend` = engaged |
+| function | `zoz-operator-pump` v1 ACTIVE, `verify_jwt=false`; health: `auth_ready=true`, `outbound=disabled` |
+| function secret | `OPERATOR_PUMP_SECRET` present (16 names now, was 15) |
+| Vault secret | `zoz_operator_pump_secret` present, 64 chars, same value (names and length only; value never printed) |
+| cron | new job id 17 `zoz_operator_pump`, `* * * * *`, active; Bearer read from Vault at call time. Jobs 6,7,10,11,12,13,14,16 unchanged |
+| first live tick | 2026-12-01 16:23 EET: cron run `succeeded`; HTTP 200, `stopped: emergency_stop_all`, enqueued 0, claimed 0 |
 
-The migration matches the live table: it references `id`, `status`, `input` and `created_at` only, casts `input` values
-to uuid behind a regex, and adds no column to any existing table.
+Still LOCAL/SIMULATED: the Instinct events path (no inbound endpoint exists), and every end-to-end test. Nothing live sends.
+
+The sections below are the original plan, kept for rollback commands. Where they say "not deployed" or "never applied" they
+describe the state at 15:16 and are superseded by the table above.
 
 ## The operations, in order
 
