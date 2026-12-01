@@ -20,4 +20,10 @@
 - WhatsApp text sent to ChatGPT, and ChatGPT receiving a background push, are separate things. Nothing in this repo proves either.
 - A path that is documented: ChatGPT task on the owner's Gmail (new message / sender / subject) on a paid plan; Slack or GitHub events likewise. Whether the owner's plan has this was not checked here (needs owner's account), and no Gmail subscription or task was created.
 - Pull path that needs no push: a scheduled ChatGPT task (paid plan for hourly) that calls `GET /operator/events`. Not tested: it requires a deployed Preview URL and a tool able to send the bearer header; this repo has neither.
-- Peach/WhatsApp inbound to ZOZ: the code accepts Meta-format signed webhooks. Whether Peach exposes a real inbound webhook without new Meta/WABA setup is not established here and was not assumed.
+- Peach/WhatsApp inbound to ZOZ: **NOT AVAILABLE per the Instinct side** (reported by the Instinct main agent from its own checks, 2026-12-01; not re-verified in this repo). The WhatsApp line is Instinct's own business account and is not exposed for routing. The ZOZ code accepts Meta-format signed webhooks, but nothing can point this line at it. A separate WhatsApp Business API number and webhook (owner's Meta/WABA decision) would be required.
+
+## Instinct-side facts (source: Instinct main agent, verified this session, relayed 10:13; not independently re-checked here)
+- Event sources available to this account: only gmail, google-calendar and location. WhatsApp has no event source.
+- Measured inbound WhatsApp latency to Instinct: 3 s and 15 s (two samples).
+- No Gmail event source was created. Instinct's pricing for it is unverified, so no subscription exists.
+- Whether the owner's ChatGPT plan includes event-triggered tasks is unknown.
