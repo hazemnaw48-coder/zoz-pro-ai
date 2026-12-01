@@ -1,0 +1,182 @@
+// WhatsApp-first operator core. Pure, dependency-free, no network unless a sender/executors are injected.
+// Nothing here is deployed or activated; with no sender configured nothing is ever sent.
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { classifyCommand, normalizePhone, parseApproval, actionHash, SAFE_KINDS } from "./policy.js";
+import { JobStore, newCode, isTerminal } from "./queue.js";
+import { formatJobMessage } from "./format.js";
+
+const DAY = 86_400_000;
+const APPROVAL_TTL_MS = 30 * 60_000;
+
+export function verifyMetaSignature(rawBody, signatureHeader, appSecret) {
+  if (!appSecret || typeof signatureHeader !== "string" || !/^sha256=[a-f0-9]{64}$/i.test(signatureHeader)) return false;
+  const expected = createHmac("sha256", appSecret).update(rawBody).digest();
+  const actual = Buffer.from(signatureHeader.slice(7), "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+export function extractMessages(payload) {
+  const out = [];
+  if (payload?.object !== "whatsapp_business_account") return out;
+  for (const entry of payload.entry ?? []) for (const ch of entry.changes ?? []) {
+    if (ch.field !== "messages") continue;
+    const v = ch.value ?? {};
+    for (const m of v.messages ?? []) {
+      out.push({
+        id: String(m.id ?? ""), from: String(m.from ?? ""), type: String(m.type ?? ""),
+        text: m.type === "text" ? String(m.text?.body ?? "") : "",
+        timestampMs: Number(m.timestamp) > 0 ? Number(m.timestamp) * 1000 : null,
+        phoneNumberId: String(v.metadata?.phone_number_id ?? ""),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * tenant: { tenantId, phoneNumberId, appSecret, verifyToken, getOwnerSession(now) -> {phone, active, expiresAt} | null }
+ * executors: { [kind]: async (job, { signal }) => ({ ok, evidence: string[], retryable?, error? }) }
+ * sender: async ({ to, text }) => ({ ok, providerMessageId?, error? })   (absent => nothing is sent)
+ */
+export function createOperator({ tenant, executors = {}, sender = null, store = new JobStore(), workerId = "operator-worker-1" }) {
+  const outbox = [];
+  const lastOwnerInboundAt = { value: null };
+
+  async function say(job, now, textOverride) {
+    const text = textOverride ?? formatJobMessage(job, { now });
+    const ownerPhone = tenant.getOwnerSession(now)?.phone;
+    const entry = { at: now, jobId: job?.id ?? null, to: ownerPhone ?? null, text, status: "not_sent", error: null };
+    outbox.push(entry);
+    if (!ownerPhone) { entry.error = "no_owner_session"; return entry; }
+    if (lastOwnerInboundAt.value === null || now - lastOwnerInboundAt.value >= DAY) { entry.status = "window_closed"; entry.error = "service_window_closed"; return entry; }
+    if (!sender) { entry.error = "sender_not_configured"; return entry; }
+    try {
+      const r = await sender({ to: ownerPhone, text });
+      if (r?.ok && r.providerMessageId) { entry.status = "sent"; entry.providerMessageId = r.providerMessageId; }
+      else { entry.status = "failed"; entry.error = r?.error ?? "send_unverified"; }
+    } catch (e) { entry.status = "failed"; entry.error = String(e?.message ?? e).slice(0, 120); }
+    return entry;
+  }
+
+  function senderVerified(from, now) {
+    const s = tenant.getOwnerSession?.(now);
+    if (!s || s.active !== true || !(s.expiresAt > now)) return false;
+    const a = normalizePhone(from), b = normalizePhone(s.phone);
+    return Boolean(a) && a === b;
+  }
+
+  async function handleMessage(m, now) {
+    if (m.phoneNumberId !== tenant.phoneNumberId) { store.log({ at: now, ev: "ignored_other_number" }); return { ignored: "other_number" }; }
+    if (!m.id) return { ignored: "no_id" };
+    const dedupeKey = `${tenant.tenantId}:${m.id}`;
+    if (store.findByIdempotency(dedupeKey) || store.audit.some((a) => a.ev === "processed" && a.key === dedupeKey)) return { duplicate: true };
+    if (!senderVerified(m.from, now)) {
+      // No reply to unverified senders: nothing is disclosed and nothing is queued.
+      store.log({ at: now, ev: "rejected_sender", key: dedupeKey });
+      store.log({ at: now, ev: "processed", key: dedupeKey });
+      return { rejected: "unverified_sender" };
+    }
+    lastOwnerInboundAt.value = Math.max(lastOwnerInboundAt.value ?? 0, m.timestampMs ?? now);
+    if (m.type !== "text") {
+      store.log({ at: now, ev: "processed", key: dedupeKey });
+      await say(null, now, "أستقبل أوامر نصية فقط حاليًا. لم يُنشأ شيء.");
+      return { ignored: "non_text" };
+    }
+    const appr = parseApproval(m.text);
+    if (appr) {
+      store.log({ at: now, ev: "processed", key: dedupeKey });
+      return await handleApproval(appr, now);
+    }
+    const c = classifyCommand(m.text);
+    const base = { tenantId: tenant.tenantId, idempotencyKey: dedupeKey, text: m.text.trim(), now };
+    if (c.klass === "invalid" || c.klass === "unknown") {
+      const { job } = store.create({ ...base, klass: "unknown", kind: null, state: "needs_clarification" });
+      await say(job, now);
+      return { jobId: job.id, state: job.state };
+    }
+    if (c.klass === "sensitive") {
+      const { job } = store.create({ ...base, klass: "sensitive", kind: c.kind, kinds: c.kinds, state: "awaiting_approval" });
+      job.approval = { code: newCode(), status: "pending", actionHash: actionHash(job), expiresAt: now + APPROVAL_TTL_MS, decidedAt: null };
+      await say(job, now);
+      return { jobId: job.id, state: job.state };
+    }
+    const { job } = store.create({ ...base, klass: "safe", kind: c.kind, state: "queued" });
+    await say(job, now);
+    return { jobId: job.id, state: job.state };
+  }
+
+  async function handleApproval({ decision, code }, now) {
+    store.sweep(now);
+    const job = store.list((j) => j.state === "awaiting_approval" && j.approval?.code === code)[0];
+    if (!job) { await say(null, now, "لا توجد مهمة بانتظار هذه الموافقة (الرمز غير معروف أو منتهي أو استُخدم). لم يُنفَّذ شيء."); return { approval: "unknown_code" }; }
+    if (decision === "reject") {
+      job.approval.status = "rejected"; job.approval.decidedAt = now;
+      store.setState(job, "rejected", now);
+      await say(job, now);
+      return { jobId: job.id, state: job.state };
+    }
+    if (job.approval.actionHash !== actionHash(job)) { store.setState(job, "failed", now, { error: "approval_scope_mismatch" }); await say(job, now); return { jobId: job.id, state: job.state }; }
+    job.approval.status = "approved"; job.approval.decidedAt = now;
+    store.setState(job, "queued", now, { nextRunAt: now });
+    await say(job, now, `سُجّلت موافقتك على المهمة ${job.id} فقط (${job.kind}). دخلت الطابور، لم تُنفَّذ بعد.`);
+    return { jobId: job.id, state: job.state };
+  }
+
+  function gate(job) {
+    if (job.klass === "sensitive") {
+      const a = job.approval;
+      if (!a || a.status !== "approved" || a.actionHash !== actionHash(job)) return "approval_required";
+    } else if (!SAFE_KINDS.includes(job.kind)) return "unsupported_kind";
+    return null;
+  }
+
+  async function runOnce(now) {
+    store.heartbeat(workerId, now);
+    for (const j of store.sweep(now)) await say(j, now);
+    const job = store.claim(workerId, now);
+    if (!job) return null;
+    const blocked = gate(job);
+    if (blocked) { store.setState(job, "failed", now, { error: blocked, workerId: null, leaseExpiresAt: null }); await say(job, now); return job; }
+    const exec = executors[job.kind];
+    if (typeof exec !== "function") {
+      store.setState(job, "dead_letter", now, { error: "no_executor_registered", workerId: null, leaseExpiresAt: null });
+      await say(job, now); return job;
+    }
+    await say(job, now);
+    const ac = new AbortController();
+    let timer;
+    try {
+      const result = await Promise.race([
+        Promise.resolve(exec(job, { signal: ac.signal })),
+        new Promise((_, rej) => { timer = setTimeout(() => { ac.abort(); rej(new Error("timeout")); }, Math.min(job.timeoutMs, 2 ** 31 - 1)); }),
+      ]);
+      if (result?.ok) store.complete(job, result, now);
+      else store.fail(job, String(result?.error ?? "executor_failed").slice(0, 160), now, { retryable: result?.retryable !== false });
+    } catch (e) {
+      store.fail(job, String(e?.message ?? e).slice(0, 160), now);
+    } finally { clearTimeout(timer); }
+    await say(job, now);
+    return job;
+  }
+
+  async function drain(clock, maxSteps = 50) {
+    for (let i = 0; i < maxSteps; i++) if (!(await runOnce(clock()))) break;
+  }
+
+  async function handleWebhook({ rawBody, headers = {}, now = Date.now() }) {
+    const sig = headers["x-hub-signature-256"];
+    if (!verifyMetaSignature(rawBody, sig, tenant.appSecret)) return { status: 401, body: { ok: false, error: "invalid_signature" } };
+    let payload;
+    try { payload = JSON.parse(rawBody); } catch { return { status: 400, body: { ok: false, error: "invalid_json" } }; }
+    const results = [];
+    for (const m of extractMessages(payload)) results.push(await handleMessage(m, now));
+    return { status: 200, body: { ok: true, results } };
+  }
+
+  function verifyChallenge(query) {
+    if (query["hub.mode"] === "subscribe" && tenant.verifyToken && query["hub.verify_token"] === tenant.verifyToken && query["hub.challenge"]) return { status: 200, body: String(query["hub.challenge"]) };
+    return { status: 403, body: "forbidden" };
+  }
+
+  return { store, outbox, handleWebhook, verifyChallenge, runOnce, drain, handleMessage, say, isTerminal };
+}
