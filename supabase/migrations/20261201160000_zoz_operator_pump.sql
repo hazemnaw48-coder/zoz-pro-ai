@@ -1,8 +1,28 @@
 -- PROPOSED MIGRATION — NOT APPLIED. Applying it is a production change and needs the owner's explicit go-ahead.
 -- Adds the operator pump's own tables and SQL functions. It does not touch any existing table, job, function or policy,
 -- and it contains no schedule: the cron block at the bottom is commented out on purpose.
--- Rollback (reverse order): drop function zoz_operator_complete, zoz_operator_fail, zoz_operator_claim, zoz_operator_enqueue;
---   drop table zoz_operator_dead_letter, zoz_operator_followups, zoz_operator_outbox, zoz_operator_runs, zoz_operator_jobs, zoz_operator_kill;
+--
+-- Review pass 2 (2026-12-01, after the owner read HEAD 2a534e7). What changed and why:
+--   * claim now reclaims jobs whose lease EXPIRED because the run that held them died. Before, only queued/failed rows
+--     were eligible, so a crash after claim left a row leased forever. A LIVE lease is still never touched, and an
+--     expired lease that has used up its attempts is dead-lettered instead of cycling forever.
+--   * complete/fail take the caller's lease owner and refuse a stale worker ('lease_lost'). Neither can resurrect a
+--     dead job, and fail can no longer turn a succeeded job back into a retry.
+--   * enqueue only looks at tasks that have no job yet (before, a backlog of already-mirrored tasks could fill the
+--     limit and starve new rows forever) and mirrors with ON CONFLICT DO NOTHING, so a duplicate provider_message_id
+--     (a Meta redelivery) skips that one row instead of aborting the whole mirror.
+--   * explicit table grants to service_role and revokes from anon/authenticated instead of relying on schema defaults.
+--
+-- Rollback (reverse order):
+--   drop function public.zoz_operator_complete(uuid, text, integer, text, text);
+--   drop function public.zoz_operator_fail(uuid, text, integer, text);
+--   drop function public.zoz_operator_claim(integer, integer, text, integer);
+--   drop function public.zoz_operator_enqueue(integer);
+--   drop table public.zoz_operator_dead_letter, public.zoz_operator_followups, public.zoz_operator_outbox,
+--              public.zoz_operator_runs, public.zoz_operator_jobs, public.zoz_operator_kill;
+--
+-- This file has never been applied, so the widened function signatures below do not leave an older overload behind.
+-- (create or replace cannot change an argument list: on an already-migrated database it would create a second function.)
 
 -- 1. Kill state. Missing row = engaged (fail closed). Seeded engaged for every scope.
 create table if not exists public.zoz_operator_kill (
@@ -38,6 +58,7 @@ create table if not exists public.zoz_operator_jobs (
   updated_at timestamptz not null default now()
 );
 create index if not exists zoz_operator_jobs_due_idx on public.zoz_operator_jobs (status, next_attempt_at);
+create index if not exists zoz_operator_jobs_lease_idx on public.zoz_operator_jobs (lease_expires_at) where status = 'leased';
 create unique index if not exists zoz_operator_jobs_provider_msg_idx on public.zoz_operator_jobs (provider_message_id) where provider_message_id is not null;
 
 -- 3. Owner-facing drafts. Never sent by the pump.
@@ -88,7 +109,7 @@ create table if not exists public.zoz_operator_runs (
   limits jsonb not null default '{}'::jsonb
 );
 
--- 7. Enqueue: mirror eligible tasks. Read-only on zoz_pro_company_tasks.
+-- 7. Enqueue: mirror eligible tasks that have no job yet. Read-only on zoz_pro_company_tasks.
 create or replace function public.zoz_operator_enqueue(p_limit integer default 50)
 returns integer language plpgsql security definer set search_path = public as $$
 declare n integer;
@@ -98,6 +119,7 @@ begin
     from public.zoz_pro_company_tasks t
     where t.input->>'source' = 'whatsapp_inbound'
       and t.status = 'queued'
+      and not exists (select 1 from public.zoz_operator_jobs j where j.source_task_id = t.id)
     order by t.created_at asc
     limit greatest(1, least(200, coalesce(p_limit, 50)))
   ), ins as (
@@ -110,26 +132,60 @@ begin
            nullif(src.input->>'sender_phone', ''),
            src.input
     from src
-    on conflict (source_task_id) do nothing
+    on conflict do nothing
     returning 1
   ) select count(*) into n from ins;
   return n;
 end $$;
 
--- 8. Claim: due jobs, one winner per job, lease stamped, attempts +1.
+-- 8. Claim: due jobs plus jobs whose lease expired, one winner per job, lease stamped, attempts + 1.
 create or replace function public.zoz_operator_claim(
   p_limit integer default 20,
   p_lease_seconds integer default 120,
-  p_lease_owner text default 'edge-cron'
+  p_lease_owner text default 'edge-cron',
+  p_max_attempts integer default 4
 ) returns setof public.zoz_operator_jobs language plpgsql security definer set search_path = public as $$
+declare cap integer := greatest(1, least(10, coalesce(p_max_attempts, 4)));
 begin
+  -- A run that dies after claiming leaves its rows 'leased'. When such a lease expires the job is due again, but only
+  -- while it still has attempts left. Bury the exhausted ones first so a poison job cannot cycle forever.
+  with expired as (
+    select j.id
+    from public.zoz_operator_jobs j
+    where j.status = 'leased'
+      and j.lease_expires_at is not null
+      and j.lease_expires_at < now()
+      and j.attempts >= cap
+    for update skip locked
+  ), buried as (
+    update public.zoz_operator_jobs j
+       set status = 'dead',
+           last_error_code = 'lease_expired',
+           lease_owner = null,
+           lease_expires_at = null,
+           updated_at = now()
+      from expired e
+     where j.id = e.id
+    returning j.*
+  )
+  insert into public.zoz_operator_dead_letter (job_id, source_task_id, attempts, last_error_code, payload)
+  select id, source_task_id, attempts, last_error_code, payload from buried
+  on conflict (job_id) do nothing;
+
   return query
   with due as (
     select j.id
     from public.zoz_operator_jobs j
-    where j.status in ('queued', 'failed')
-      and j.next_attempt_at <= now()
-      and (j.lease_expires_at is null or j.lease_expires_at < now())
+    where (
+        (j.status in ('queued', 'failed')
+          and j.next_attempt_at <= now()
+          and (j.lease_expires_at is null or j.lease_expires_at < now()))
+        or
+        (j.status = 'leased'
+          and j.lease_expires_at is not null
+          and j.lease_expires_at < now()
+          and j.attempts < cap)
+      )
     order by j.next_attempt_at asc, j.created_at asc
     limit greatest(1, least(50, coalesce(p_limit, 20)))
     for update skip locked
@@ -145,18 +201,21 @@ begin
   returning j.*;
 end $$;
 
--- 9. Complete: job -> succeeded, one owner draft, one follow-up. Idempotent on job_id.
+-- 9. Complete: job -> succeeded, one owner draft, one follow-up. Idempotent on job_id, and only the lease holder wins.
 create or replace function public.zoz_operator_complete(
   p_job_id uuid,
   p_body text,
   p_followup_seconds integer default 900,
-  p_send_blocked_reason text default 'external_comms_killed'
+  p_send_blocked_reason text default 'external_comms_killed',
+  p_lease_owner text default null
 ) returns text language plpgsql security definer set search_path = public as $$
-declare st text;
+declare st text; owner text;
 begin
-  select status into st from public.zoz_operator_jobs where id = p_job_id for update;
+  select status, lease_owner into st, owner from public.zoz_operator_jobs where id = p_job_id for update;
   if st is null then return 'missing'; end if;
   if st = 'succeeded' then return 'duplicate'; end if;
+  if st = 'dead' then return 'dead'; end if;
+  if p_lease_owner is not null and coalesce(owner, '') <> left(p_lease_owner, 60) then return 'lease_lost'; end if;
   update public.zoz_operator_jobs
      set status = 'succeeded', lease_owner = null, lease_expires_at = null, last_error_code = null, updated_at = now()
    where id = p_job_id;
@@ -169,16 +228,22 @@ begin
   return 'succeeded';
 end $$;
 
--- 10. Fail: backoff ladder 30s / 2m / 10m / 30m, then dead + dead letter.
+-- 10. Fail: backoff ladder 30s / 2m / 10m / 30m, then dead + dead letter. Only the lease holder wins.
 create or replace function public.zoz_operator_fail(
   p_job_id uuid,
   p_error text,
-  p_max_attempts integer default 4
+  p_max_attempts integer default 4,
+  p_lease_owner text default null
 ) returns text language plpgsql security definer set search_path = public as $$
-declare a integer; cap integer := greatest(1, least(10, coalesce(p_max_attempts, 4))); ladder integer[] := array[30, 120, 600, 1800];
+declare a integer; st text; owner text;
+        cap integer := greatest(1, least(10, coalesce(p_max_attempts, 4)));
+        ladder integer[] := array[30, 120, 600, 1800];
 begin
-  select attempts into a from public.zoz_operator_jobs where id = p_job_id for update;
+  select attempts, status, lease_owner into a, st, owner from public.zoz_operator_jobs where id = p_job_id for update;
   if a is null then return 'missing'; end if;
+  if st = 'succeeded' then return 'duplicate'; end if;
+  if st = 'dead' then return 'dead'; end if;
+  if p_lease_owner is not null and coalesce(owner, '') <> left(p_lease_owner, 60) then return 'lease_lost'; end if;
   if a >= cap then
     update public.zoz_operator_jobs
        set status = 'dead', last_error_code = left(coalesce(p_error, 'failed'), 120), lease_owner = null, lease_expires_at = null, updated_at = now()
@@ -199,7 +264,9 @@ begin
   return 'retry';
 end $$;
 
--- 11. RLS: on, no policies. Only the service role (the Edge Function) may touch these tables.
+-- 11. RLS: on, no policies. Only the service role (the Edge Function) may touch these tables, and that is granted
+--     explicitly here rather than left to schema defaults. service_role carries BYPASSRLS in Supabase, so the function
+--     reaches these rows while anon and authenticated get nothing even if a later default privilege grants them access.
 alter table public.zoz_operator_kill enable row level security;
 alter table public.zoz_operator_jobs enable row level security;
 alter table public.zoz_operator_outbox enable row level security;
@@ -207,14 +274,21 @@ alter table public.zoz_operator_followups enable row level security;
 alter table public.zoz_operator_dead_letter enable row level security;
 alter table public.zoz_operator_runs enable row level security;
 
+revoke all on table public.zoz_operator_kill, public.zoz_operator_jobs, public.zoz_operator_outbox,
+                   public.zoz_operator_followups, public.zoz_operator_dead_letter, public.zoz_operator_runs
+  from anon, authenticated;
+grant select, insert, update, delete on table public.zoz_operator_kill, public.zoz_operator_jobs,
+      public.zoz_operator_outbox, public.zoz_operator_followups, public.zoz_operator_dead_letter,
+      public.zoz_operator_runs to service_role;
+
 revoke all on function public.zoz_operator_enqueue(integer) from public, anon, authenticated;
-revoke all on function public.zoz_operator_claim(integer, integer, text) from public, anon, authenticated;
-revoke all on function public.zoz_operator_complete(uuid, text, integer, text) from public, anon, authenticated;
-revoke all on function public.zoz_operator_fail(uuid, text, integer) from public, anon, authenticated;
+revoke all on function public.zoz_operator_claim(integer, integer, text, integer) from public, anon, authenticated;
+revoke all on function public.zoz_operator_complete(uuid, text, integer, text, text) from public, anon, authenticated;
+revoke all on function public.zoz_operator_fail(uuid, text, integer, text) from public, anon, authenticated;
 grant execute on function public.zoz_operator_enqueue(integer) to service_role;
-grant execute on function public.zoz_operator_claim(integer, integer, text) to service_role;
-grant execute on function public.zoz_operator_complete(uuid, text, integer, text) to service_role;
-grant execute on function public.zoz_operator_fail(uuid, text, integer) to service_role;
+grant execute on function public.zoz_operator_claim(integer, integer, text, integer) to service_role;
+grant execute on function public.zoz_operator_complete(uuid, text, integer, text, text) to service_role;
+grant execute on function public.zoz_operator_fail(uuid, text, integer, text) to service_role;
 
 -- 12. SCHEDULE — NOT ENABLED. Uncomment only after the migration is applied, the function is deployed and
 --     OPERATOR_PUMP_SECRET exists in Vault under the name used below. No existing job is modified.

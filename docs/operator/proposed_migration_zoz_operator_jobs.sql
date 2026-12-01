@@ -1,3 +1,7 @@
+-- SUPERSEDED (2026-12-01): the operator queue now lives in supabase/migrations/20261201160000_zoz_operator_pump.sql,
+-- which also uses the name zoz_operator_jobs but with a different shape (uuid id, source_task_id, lease columns).
+-- Do not apply this file: create table if not exists would silently skip against that table and the two schemas
+-- cannot coexist. Kept only as the record of the earlier Node-store design.
 -- PROPOSED ONLY. Not in supabase/migrations/, not applied anywhere, not tested against Postgres.
 -- Durable multi-instance store for the WhatsApp operator queue. The local implementation (src/operator/store-file.js)
 -- is a single-writer JSON file with the same semantics; this is the design for a shared store.

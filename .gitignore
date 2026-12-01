@@ -6,3 +6,6 @@ data/*.tmp
 !.env.example
 .DS_Store
 npm-debug.log*
+
+# Deno installer artefacts from local Edge Function checks (not a Deno workspace)
+deno.lock

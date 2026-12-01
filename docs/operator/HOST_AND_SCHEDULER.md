@@ -17,7 +17,10 @@ The Supabase project `oxyzxbkwhafzaztraowc` already has a working scheduler: `pg
 | 14 | `*/15 * * * *` | scan `zoz_pro_managed_apps` |
 | 16 | `*/3 * * * *` | pick up stale `zoz_pro_company_tasks` |
 
-This is the zero-new-resource answer to "an always-on worker": a cron job that calls an endpoint, with the token kept in Supabase Vault instead of an environment variable. The operator's own pump endpoint (`POST /operator/zoz-link/pump`, Bearer `ZOZ_PRO_CONTROL_TOKEN`) fits that pattern, and `docs/operator/proposed_cron_zoz_operator_pump.sql` is the exact job, **not applied**.
+This is the zero-new-resource answer to "an always-on worker": a cron job that calls an endpoint, with the token kept in Supabase Vault instead of an environment variable. The operator pump follows that pattern too. **Superseded 2026-12-01:** the owner chose the free Supabase Edge Function
+path, so the pump is `supabase/functions/zoz-operator-pump` (Deno) and its proposed job is the commented block at the end
+of `supabase/migrations/20261201160000_zoz_operator_pump.sql`. The earlier Node-endpoint job in
+`proposed_cron_zoz_operator_pump.sql` is superseded and must not be applied.
 
 ## 2. Where the Node operator can run
 

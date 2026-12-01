@@ -116,7 +116,9 @@ export async function runPump({
 
   let jobs = [];
   try {
-    jobs = await rest.call("rpc/zoz_operator_claim", { method: "POST", body: JSON.stringify({ p_limit: want, p_lease_seconds: limits.leaseSeconds, p_lease_owner: leaseOwner }) });
+    jobs = await rest.call("rpc/zoz_operator_claim", { method: "POST", body: JSON.stringify({
+      p_limit: want, p_lease_seconds: limits.leaseSeconds, p_lease_owner: leaseOwner, p_max_attempts: limits.maxAttempts,
+    }) });
   } catch (e) {
     summary.stopped = "claim_failed"; summary.errors.push(String(e?.message ?? e).slice(0, 120)); summary.ms = clock() - t0; return summary;
   }
@@ -132,17 +134,28 @@ export async function runPump({
       const res = await rest.call("rpc/zoz_operator_complete", { method: "POST", body: JSON.stringify({
         p_job_id: id, p_body: body, p_followup_seconds: limits.followupSeconds,
         p_send_blocked_reason: kill.externalComms ? "external_comms_killed" : "outbound_not_implemented",
+        p_lease_owner: leaseOwner,
       }) });
       const status = String(res ?? "");
       if (status === "succeeded") { summary.succeeded++; summary.outbox++; summary.followups++; }
       else if (status === "duplicate") summary.skipped++;
+      // The lease was taken over by another run while this one was working: it must not write anything.
+      else if (status === "lease_lost") { summary.skipped++; summary.errors.push("lease_lost"); }
+      else if (status === "dead") { summary.skipped++; summary.errors.push("job_dead"); }
       else if (status === "missing") { summary.skipped++; summary.errors.push("job_missing"); }
       else { summary.failed++; summary.errors.push(`complete_${status || "unknown"}`); }
     } catch (e) {
       const msg = String(e?.message ?? e).slice(0, 120);
       try {
-        const outcome = String(await rest.call("rpc/zoz_operator_fail", { method: "POST", body: JSON.stringify({ p_job_id: id, p_error: msg, p_max_attempts: limits.maxAttempts }) }) ?? "");
-        if (outcome === "dead") summary.dead++; else summary.failed++;
+        const outcome = String(await rest.call("rpc/zoz_operator_fail", { method: "POST", body: JSON.stringify({
+          p_job_id: id, p_error: msg, p_max_attempts: limits.maxAttempts, p_lease_owner: leaseOwner,
+        }) }) ?? "");
+        if (outcome === "dead") summary.dead++;
+        else if (outcome === "retry") summary.failed++;
+        else if (outcome === "lease_lost") { summary.skipped++; summary.errors.push("lease_lost"); }
+        else if (outcome === "duplicate") summary.skipped++;
+        else if (outcome === "missing") { summary.skipped++; summary.errors.push("job_missing"); }
+        else { summary.failed++; summary.errors.push(`fail_${outcome || "unknown"}`); }
       } catch { summary.failed++; summary.errors.push("fail_rpc_failed"); }
     }
   }

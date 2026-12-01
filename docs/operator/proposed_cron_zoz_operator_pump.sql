@@ -1,3 +1,7 @@
+-- SUPERSEDED (2026-12-01): the owner chose the free Supabase Edge Function path, so the pump is
+-- supabase/functions/zoz-operator-pump (Deno) and its proposed job is the commented block at the end of
+-- supabase/migrations/20261201160000_zoz_operator_pump.sql. This file pointed at a Node endpoint that no longer exists.
+-- Do not apply it.
 -- PROPOSED ONLY — NOT APPLIED. Adding this job is a change to the production database and needs the owner's go-ahead.
 -- Pattern copied from the jobs already running in this project (cron.job ids 6, 7, 10): pg_cron -> pg_net -> an HTTP endpoint,
 -- with the bearer token kept in Supabase Vault so no literal secret sits in cron.job.
