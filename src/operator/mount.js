@@ -3,7 +3,7 @@
 import path from "node:path";
 import { createOperator } from "./operator.js";
 import { openFileJobStore } from "./store-file.js";
-import { createSafeExecutors, UNAVAILABLE } from "./executors.js";
+import { createSafeExecutors, describeUnavailable, LIMITS } from "./executors.js";
 import { createMockSender, createMetaSender } from "./senders.js";
 import { isAuthorized, sendUnauthorized } from "../auth.js";
 
@@ -14,7 +14,7 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
   if (missing.length) throw new Error(`operator_misconfigured: missing ${missing.join(", ")}`);
   const expiresAt = Date.parse(env.ZOZ_OPERATOR_OWNER_SESSION_EXPIRES);
   if (!Number.isFinite(expiresAt)) throw new Error("operator_misconfigured: bad session expiry");
-  const store = openFileJobStore(env.ZOZ_OPERATOR_STORE_PATH || path.join(env.ZOZ_DATA_DIR || ".data", "operator-state.json"));
+  const store = openFileJobStore(env.ZOZ_OPERATOR_STORE_PATH || path.join(env.ZOZ_DATA_DIR || ".data", "operator-state.json"), { lock: true });
   const sender = env.META_WHATSAPP_ACCESS_TOKEN && env.META_GRAPH_API_VERSION
     ? createMetaSender({ accessToken: env.META_WHATSAPP_ACCESS_TOKEN, phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID, graphVersion: env.META_GRAPH_API_VERSION, fetchImpl })
     : createMockSender();
@@ -23,8 +23,11 @@ export function buildOperatorFromEnv(env = process.env, { repoRoot = process.cwd
     phoneNumberId: env.META_WHATSAPP_PHONE_NUMBER_ID, appSecret: env.META_WHATSAPP_APP_SECRET, verifyToken: env.META_WHATSAPP_VERIFY_TOKEN,
     getOwnerSession: () => ({ phone: env.ZOZ_OPERATOR_OWNER_PHONE, active: true, expiresAt }),
   };
-  const executors = createSafeExecutors({ repoRoot, store });
-  return createOperator({ tenant, executors, sender, store });
+  const executors = createSafeExecutors({ repoRoot, store, env, fetchImpl });
+  const op = createOperator({ tenant, executors, sender, store });
+  op.executorKinds = Object.keys(executors);
+  op.unavailable = describeUnavailable(env);
+  return op;
 }
 
 let cached;
@@ -47,9 +50,34 @@ export async function handleOperatorRequest(req, res, url) {
       return json(res, r.status, r.status === 200 ? { ok: true } : r.body);
     }
   }
-  if (url.pathname === "/operator/status" && req.method === "GET") {
+  const view = (j) => ({ id: j.id, kind: j.kind, klass: j.klass, state: j.state, text: j.text, attempts: j.attempts, maxAttempts: j.maxAttempts,
+    error: j.error, evidence: j.result?.evidence ?? [], createdAt: j.createdAt, updatedAt: j.updatedAt, nextRunAt: j.nextRunAt, leaseExpiresAt: j.leaseExpiresAt,
+    approval: j.approval ? { status: j.approval.status, expiresAt: j.approval.expiresAt } : null }); // approval CODE is never exposed here
+  if (url.pathname.startsWith("/operator/") && req.method === "GET") {
     if (!isAuthorized(req)) return sendUnauthorized(res);
-    return json(res, 200, { health: op.store.health(Date.now()), unavailableExecutors: UNAVAILABLE, outboundAdapter: op.outbox.at(-1)?.adapter ?? null });
+    const now = Date.now();
+    if (url.pathname === "/operator/status") return json(res, 200, { health: op.store.health(now), unavailableExecutors: op.unavailable, limits: LIMITS, outboundAdapter: op.outbox.at(-1)?.adapter ?? null });
+    if (url.pathname === "/operator/jobs") {
+      const state = url.searchParams.get("state"); const limit = Math.min(200, Math.max(1, Number(url.searchParams.get("limit")) || 50));
+      return json(res, 200, { jobs: op.store.list((j) => !state || j.state === state).slice(-limit).reverse().map(view) });
+    }
+    const one = /^\/operator\/jobs\/(J-\d{4})$/.exec(url.pathname);
+    if (one) { const j = op.store.get(one[1]); return j ? json(res, 200, { job: view(j), history: j.history }) : json(res, 404, { error: "not found" }); }
+    if (url.pathname === "/operator/queue") {
+      const due = op.store.list((j) => (j.state === "queued" || j.state === "retry_wait") && j.nextRunAt <= now);
+      return json(res, 200, { counts: op.store.health(now).counts, due: due.length, oldestDueAgeMs: due.length ? now - Math.min(...due.map((j) => j.nextRunAt)) : 0,
+        running: op.store.list((j) => j.state === "running").map(view), deadLetter: op.store.list((j) => j.state === "dead_letter").map(view) });
+    }
+    if (url.pathname === "/operator/agents") {
+      const h = op.store.health(now);
+      return json(res, 200, { executors: op.executorKinds.map((k) => ({ kind: k, available: !op.unavailable[k], reason: op.unavailable[k] ?? null, limit: LIMITS[k] ?? null })),
+        workers: op.store.workerList(now), heartbeat: { alive: h.workerAlive, lastAt: h.lastHeartbeatAt } });
+    }
+    if (url.pathname === "/operator/approvals") {
+      return json(res, 200, { pending: op.store.list((j) => j.state === "awaiting_approval").map(view),
+        recent: op.store.list((j) => j.approval && j.approval.status !== "pending").slice(-20).map(view) });
+    }
+    if (url.pathname === "/operator/outbox") return json(res, 200, { outbox: op.store.outbox.slice(-50).reverse().map((o) => ({ at: o.at, jobId: o.jobId, status: o.status, adapter: o.adapter, error: o.error, text: o.text })) });
   }
   if (url.pathname === "/operator/tick" && req.method === "POST") {
     if (!isAuthorized(req)) return sendUnauthorized(res);

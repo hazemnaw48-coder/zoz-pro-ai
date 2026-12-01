@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZOZ Operator</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, "Segoe UI", Tahoma, sans-serif; }
+  body { margin: 0; padding: 12px; max-width: 980px; margin-inline: auto; }
+  h1 { font-size: 1.2rem; margin: 0 0 8px; }
+  h2 { font-size: 1rem; margin: 18px 0 6px; }
+  .bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+  input { flex: 1; min-width: 180px; padding: 8px; }
+  button { padding: 8px 12px; }
+  table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  th, td { border-bottom: 1px solid #8884; padding: 6px; text-align: start; vertical-align: top; overflow-wrap: anywhere; }
+  .pill { padding: 1px 8px; border-radius: 10px; background: #8883; }
+  .ok { background: #2a7d3a44; } .bad { background: #b0262644; } .warn { background: #b8860b44; }
+  #msg { min-height: 1.2em; font-size: .85rem; }
+  .muted { opacity: .7; font-size: .8rem; }
+</style>
+</head>
+<body>
+<h1>مشغّل ZOZ عبر WhatsApp (قراءة فقط)</h1>
+<div class="bar">
+  <input id="token" type="password" placeholder="Owner control token (stored in this tab only)" autocomplete="off">
+  <button id="load">تحميل</button>
+  <label><input id="auto" type="checkbox" style="min-width:0;flex:none"> تحديث كل 15 ثانية</label>
+</div>
+<div id="msg" role="status"></div>
+<p class="muted">لا توجد أزرار موافقة هنا. الموافقة تتم فقط برسالة WhatsApp منفصلة بالرمز. الرموز لا تُعرض في هذه الصفحة.</p>
+<h2>Heartbeat والـqueue</h2><div id="queue"></div>
+<h2>الموافقات</h2><div id="approvals"></div>
+<h2>Jobs</h2><div id="jobs"></div>
+<h2>Executors والعمال</h2><div id="agents"></div>
+<h2>الرسائل الصادرة (المحوّل)</h2><div id="outbox"></div>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const tokenInput = $("token");
+  tokenInput.value = sessionStorage.getItem("zozOperatorToken") || "";
+  const fmt = (ms) => (ms ? new Date(ms).toLocaleString() : "-");
+  const cls = (s) => (["succeeded"].includes(s) ? "ok" : ["failed", "dead_letter", "unverified", "expired", "rejected"].includes(s) ? "bad" : ["awaiting_approval", "retry_wait", "needs_clarification"].includes(s) ? "warn" : "");
+  function cell(tr, value, pill) {
+    const td = document.createElement("td");
+    if (pill) { const s = document.createElement("span"); s.className = "pill " + cls(value); s.textContent = value; td.append(s); } else td.textContent = value ?? "-";
+    tr.append(td);
+  }
+  function table(target, head, rows) {
+    const t = document.createElement("table"), h = t.createTHead().insertRow();
+    for (const c of head) { const th = document.createElement("th"); th.textContent = c; h.append(th); }
+    const b = t.createTBody();
+    if (!rows.length) { const tr = b.insertRow(); const td = tr.insertCell(); td.colSpan = head.length; td.textContent = "لا شيء"; }
+    for (const r of rows) { const tr = b.insertRow(); r.forEach((v, i) => cell(tr, v, head[i] === "الحالة")); }
+    $(target).replaceChildren(t);
+  }
+  async function get(path) {
+    const r = await fetch(path, { headers: { authorization: "Bearer " + tokenInput.value } });
+    if (r.status === 401) throw new Error("401: token غير صحيح");
+    if (r.status === 404) throw new Error("404: المشغّل غير مفعّل على هذا الخادم");
+    if (!r.ok) throw new Error(String(r.status));
+    return r.json();
+  }
+  async function load() {
+    $("msg").textContent = "جاري التحميل...";
+    try {
+      sessionStorage.setItem("zozOperatorToken", tokenInput.value);
+      const [q, a, ap, j, o, s] = await Promise.all(["queue", "agents", "approvals", "jobs?limit=30", "outbox", "status"].map((p) => get("/operator/" + p)));
+      table("queue", ["البند", "القيمة"], [
+        ["Heartbeat", a.heartbeat.alive ? "حي (" + fmt(a.heartbeat.lastAt) + ")" : "غير حي / لم يُرَ"],
+        ["مستحق للتنفيذ", String(q.due)], ["أقدم مستحق (ث)", String(Math.round(q.oldestDueAgeMs / 1000))],
+        ...Object.entries(q.counts).map(([k, v]) => ["حالة " + k, String(v)]),
+        ["محوّل الإرسال", s.outboundAdapter ?? "لم يُرسل شيء بعد"]]);
+      table("approvals", ["Job", "النوع", "النص", "ينتهي", "الحالة"], ap.pending.map((x) => [x.id, x.kind, x.text, fmt(x.approval.expiresAt), x.state]));
+      table("jobs", ["Job", "النوع", "الحالة", "محاولات", "الدليل / الخطأ", "آخر تحديث"], j.jobs.map((x) => [x.id, x.kind ?? "-", x.state, x.attempts + "/" + x.maxAttempts, x.evidence.join(" | ") || x.error || "-", fmt(x.updatedAt)]));
+      table("agents", ["Executor", "متاح", "السبب / الحد"], a.executors.map((x) => [x.kind, x.available ? "نعم" : "لا", x.reason || x.limit || "-"]));
+      table("outbox", ["الوقت", "Job", "الحالة", "المحوّل", "الخطأ"], o.outbox.map((x) => [fmt(x.at), x.jobId ?? "-", x.status, x.adapter, x.error ?? "-"]));
+      $("msg").textContent = "آخر تحديث: " + new Date().toLocaleTimeString();
+    } catch (e) { $("msg").textContent = "خطأ: " + e.message; }
+  }
+  $("load").addEventListener("click", load);
+  let timer = null;
+  $("auto").addEventListener("change", (e) => { clearInterval(timer); if (e.target.checked) timer = setInterval(load, 15000); });
+  if (tokenInput.value) load();
+})();
+</script>
+</body>
+</html>

@@ -82,6 +82,7 @@ export class JobStore {
       counts: Object.fromEntries(JOB_STATES.map((s) => [s, this.list((j) => j.state === s).length]).filter(([, n]) => n)),
     };
   }
+  workerList(now) { return [...this.workers].map(([id, at]) => ({ id, lastBeatAt: at, alive: now - at <= this.opts.staleWorkerMs })); }
   claim(workerId, now) {
     const ready = this.list((j) => (j.state === "queued" || j.state === "retry_wait") && j.nextRunAt <= now)
       .sort((a, b) => a.nextRunAt - b.nextRunAt || a.createdAt - b.createdAt)[0];

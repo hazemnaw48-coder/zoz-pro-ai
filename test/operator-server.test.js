@@ -45,7 +45,7 @@ test("server mount: auth, signature, owner identity, replay, approval, e2e with 
     st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
     assert.equal(st.health.counts.succeeded, 1, "one job despite replay");
     assert.equal(st.outboundAdapter, "MOCK_ADAPTER_NOT_WHATSAPP");
-    assert.deepEqual(Object.keys(st.unavailableExecutors).sort(), ["analyze", "build_branch", "preview"]);
+    assert.deepEqual(Object.keys(st.unavailableExecutors), ["analyze"]);
     // sensitive stays unexecuted
     const m = body("merge PR 92", "wamid.M1");
     await wh(m, sign(m));
@@ -55,6 +55,45 @@ test("server mount: auth, signature, owner identity, replay, approval, e2e with 
     st = await (await fetch(base + "/operator/status", { headers: bearer })).json();
     assert.equal(st.health.counts.awaiting_approval, 1);
     assert.ok(st.health.workerAlive);
+  } finally { server.close(); }
+});
+
+test("panel endpoints: bearer-only, real job data, approval CODE never exposed, page served", async () => {
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const bearer = { authorization: "Bearer test-control-token" };
+  const wh = (raw) => fetch(base + "/operator/whatsapp", { method: "POST", body: raw, headers: { "x-hub-signature-256": sign(raw) } });
+  try {
+    for (const p of ["jobs", "jobs/J-0001", "queue", "agents", "approvals", "outbox", "status"]) {
+      assert.equal((await fetch(`${base}/operator/${p}`)).status, 401, p);
+      assert.equal((await fetch(`${base}/operator/${p}`, { headers: { authorization: "Bearer nope" } })).status, 401, p);
+    }
+    await wh(body("delete old branches", "wamid.PANEL1"));
+    await wh(body("report", "wamid.PANEL2"));
+    const ap = await (await fetch(base + "/operator/approvals", { headers: bearer })).json();
+    const pend = ap.pending.find((x) => x.text === "delete old branches");
+    assert.ok(pend && pend.state === "awaiting_approval" && pend.approval.expiresAt > Date.now());
+    const all = JSON.stringify(await (await fetch(base + "/operator/jobs", { headers: bearer })).json())
+      + JSON.stringify(ap) + JSON.stringify(await (await fetch(base + "/operator/jobs/" + pend.id, { headers: bearer })).json());
+    const code = JSON.parse(fs.readFileSync(path.join(dir, "operator-state.json"), "utf8")).jobs.find((j) => j.id === pend.id).approval.code;
+    assert.ok(!all.includes(code), "approval code must not appear in any panel endpoint");
+    const jobs = await (await fetch(base + "/operator/jobs?state=succeeded", { headers: bearer })).json();
+    assert.ok(jobs.jobs.length >= 1 && jobs.jobs.every((j) => j.state === "succeeded" && j.evidence.length > 0));
+    const q = await (await fetch(base + "/operator/queue", { headers: bearer })).json();
+    assert.equal(typeof q.due, "number");
+    const ag = await (await fetch(base + "/operator/agents", { headers: bearer })).json();
+    assert.deepEqual(ag.executors.filter((e) => !e.available).map((e) => e.kind), ["analyze"]);
+    assert.ok(ag.executors.find((e) => e.kind === "preview").limit.includes("LOCAL"));
+    assert.equal((await fetch(base + "/operator/jobs/J-9999", { headers: bearer })).status, 404);
+    const ob = await (await fetch(base + "/operator/outbox", { headers: bearer })).json();
+    assert.ok(ob.outbox.every((o) => o.adapter === "MOCK_ADAPTER_NOT_WHATSAPP"));
+    const page = await fetch(base + "/operator.html");
+    assert.equal(page.status, 200);
+    const html = await page.text();
+    const script = /<script>([\s\S]*)<\/script>/.exec(html)[1];
+    assert.doesNotThrow(() => new Function(script));
+    assert.ok(!html.includes("innerHTML"));
+    assert.ok(html.includes("/operator/"));
   } finally { server.close(); }
 });
 

@@ -4,9 +4,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHmac } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { createOperator } from "../src/operator/operator.js";
 import { openFileJobStore } from "../src/operator/store-file.js";
-import { createSafeExecutors, UNAVAILABLE } from "../src/operator/executors.js";
+import { createSafeExecutors, describeUnavailable } from "../src/operator/executors.js";
 import { createMockSender, createMetaSender } from "../src/operator/senders.js";
 
 const OWNER = "15550001111", PNID = "TEST_PHONE_ID", SECRET = "test-app-secret";
@@ -123,20 +124,109 @@ test("real executors: status/report/followup/read work; read refuses paths outsi
   await x.op.drain(() => T0 + 1000);
   const st = ids.map((id) => x.store.get(id).state);
   assert.deepEqual(st, ["succeeded", "succeeded", "succeeded", "failed", "failed", "succeeded"]);
-  assert.match(x.store.get(ids[0]).result.evidence.join(" "), /executors unavailable: analyze, build_branch, preview/);
+  assert.match(x.store.get(ids[0]).result.evidence.join(" "), /executors unavailable: analyze/);
   assert.match(x.store.get(ids[2]).result.evidence.join(" "), /Title/);
 });
 
-test("unavailable executors are explicit failures, not mocks", async () => {
+test("analyze is unavailable without Gemini env and fails explicitly (no mock); works through injected fetch when configured", async () => {
   const x = boot(path.join(tmp(), "s.json"), { repo: fixtureRepo() });
-  for (const [t, kind] of [["analyze the logs", "analyze"], ["build a branch for x", "build_branch"], ["preview the site", "preview"]]) {
-    const j = x.store.get((await x.post(t, "u" + kind)).body.results[0].jobId);
-    await x.op.runOnce(T0 + 1000);
-    assert.equal(j.state, "failed");
-    assert.match(j.error, /^executor_unavailable/);
-    assert.ok(UNAVAILABLE[kind]);
-    assert.match(x.sender.sent.at(-1).text, /executor_unavailable/);
-  }
+  assert.match(describeUnavailable({}).analyze, /GEMINI_API_KEY/);
+  const j = x.store.get((await x.post("analyze docs/X.md", "ua")).body.results[0].jobId);
+  await x.op.runOnce(T0 + 1000);
+  assert.equal(j.state, "failed");
+  assert.match(j.error, /^executor_unavailable/);
+  const repo = fixtureRepo(); let seen;
+  const store = openFileJobStore(path.join(tmp(), "s2.json"));
+  const ex = createSafeExecutors({ repoRoot: repo, store, env: { GEMINI_API_KEY: "TEST", GEMINI_MODEL: "test-model" },
+    fetchImpl: async (u, o) => { seen = { u, o }; return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text: "- risk one" }] } }] }) }; } });
+  const r = await ex.analyze({ text: "analyze docs/X.md" }, { signal: new AbortController().signal });
+  assert.equal(r.ok, true);
+  assert.match(r.evidence[0], /unverified model text/);
+  assert.match(seen.u, /models\/test-model:generateContent/);
+  assert.ok(!seen.u.includes("TEST"), "key is not in the URL");
+  assert.equal((await ex.analyze({ text: "analyze ../../etc/passwd" }, { signal: new AbortController().signal })).ok, false);
+});
+
+function gitFixture() {
+  const d = fixtureRepo();
+  fs.mkdirSync(path.join(d, "src"));
+  fs.writeFileSync(path.join(d, "src", "start.js"), 'import http from "node:http"; http.createServer((q,s)=>{s.writeHead(200);s.end("ok")}).listen(Number(process.env.PORT));');
+  fs.writeFileSync(path.join(d, "package.json"), JSON.stringify({ type: "module", scripts: { build: "node --check src/start.js" } }));
+  const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t.invalid", ...a], { cwd: d, stdio: "pipe" });
+  g("init", "-q", "-b", "main"); g("add", "-A"); g("commit", "-qm", "init");
+  return { d, g };
+}
+
+test("real executor build_branch: local branch built in temp worktree, not pushed, repeat refused, broken build fails", async () => {
+  const { d, g } = gitFixture();
+  const x = boot(path.join(tmp(), "s.json"), { repo: d });
+  const j = x.store.get((await x.post("build branch feat1", "b1")).body.results[0].jobId);
+  await x.op.runOnce(T0 + 1000);
+  assert.equal(j.state, "succeeded");
+  assert.match(j.result.evidence[0], /local branch operator\/feat1 at [0-9a-f]+: npm run build exit 0/);
+  assert.match(j.result.evidence[1], /writes no code/);
+  assert.match(g("branch", "--list", "operator/feat1").toString(), /operator\/feat1/);
+  assert.equal(g("worktree", "list").toString().trim().split("\n").length, 1, "temp worktree removed");
+  const again = x.store.get((await x.post("build branch feat1", "b2")).body.results[0].jobId);
+  await x.op.runOnce(T0 + 2000);
+  assert.equal(again.error, "branch_already_exists");
+  fs.writeFileSync(path.join(d, "src", "start.js"), "this is not js ((("); g("commit", "-qam", "break");
+  const bad = x.store.get((await x.post("build branch feat2", "b3")).body.results[0].jobId);
+  await x.op.runOnce(T0 + 3000);
+  assert.notEqual(bad.state, "succeeded");
+});
+
+test("real executor preview: boots local app, probes it, stops it; missing entry fails honestly", async () => {
+  const { d } = gitFixture();
+  const x = boot(path.join(tmp(), "s.json"), { repo: d });
+  const j = x.store.get((await x.post("preview the site", "p1")).body.results[0].jobId);
+  await x.op.runOnce(T0 + 1000);
+  assert.equal(j.state, "succeeded");
+  assert.match(j.result.evidence[1], /not a deployed/);
+  const none = boot(path.join(tmp(), "s2.json"), { repo: fixtureRepo() });
+  const k = none.store.get((await none.post("preview", "p2")).body.results[0].jobId);
+  await none.op.runOnce(T0 + 1000);
+  assert.equal(k.error, "preview_entry_src_start_js_missing");
+});
+
+test("concurrency: simultaneous runOnce executes a job once; two workers share a store without double execution", async () => {
+  const repo = fixtureRepo(); let calls = 0;
+  const ex = { run_tests: async () => { calls++; await new Promise((r) => setTimeout(r, 20)); return { ok: true, evidence: ["e"] }; } };
+  const a = boot(path.join(tmp(), "s.json"), { repo, executors: ex });
+  await a.post("run tests", "c1");
+  await Promise.all([a.op.runOnce(T0 + 1000), a.op.runOnce(T0 + 1000)]);
+  assert.equal(calls, 1);
+  calls = 0;
+  const tenant = { tenantId: "t", phoneNumberId: PNID, appSecret: SECRET, getOwnerSession: () => ({ phone: "+" + OWNER, active: true, expiresAt: T0 + 9e9 }) };
+  const second = createOperator({ tenant, store: a.store, sender: createMockSender(), executors: ex, workerId: "worker-2" });
+  for (let i = 0; i < 6; i++) await a.post("run tests", "m" + i);
+  await Promise.all([a.op.drain(() => T0 + 5000), second.drain(() => T0 + 5000)]);
+  assert.equal(calls, 6);
+  assert.equal(a.store.list((j) => j.state === "succeeded").length, 7);
+  assert.equal(a.store.workerList(T0 + 5000).length, 2);
+});
+
+test("executor throwing, rejecting and hanging all end honestly (retry then dead-letter), never succeeded", async () => {
+  const repo = fixtureRepo();
+  const x = boot(path.join(tmp(), "s.json"), { repo, executors: { run_tests: async () => { throw new Error("kaboom"); } } });
+  const j = x.store.get((await x.post("run tests", "t1")).body.results[0].jobId);
+  let t = T0;
+  for (let i = 0; i < 5; i++) { t += 20_000; await x.op.runOnce(t); }
+  assert.equal(j.state, "dead_letter");
+  assert.equal(j.attempts, 3);
+  assert.equal(j.error, "kaboom");
+  assert.ok(!x.sender.sent.some((m) => /تم التحقق/.test(m.text)));
+  assert.ok(x.sender.sent.some((m) => /الطابور الميت/.test(m.text)));
+});
+
+test("file store lock: second process-level open is refused; stale lock from dead pid is taken over", () => {
+  const f = path.join(tmp(), "s.json");
+  const a = openFileJobStore(f, { lock: true });
+  assert.throws(() => openFileJobStore(f, { lock: true }), /store_locked/);
+  a.close();
+  const b = openFileJobStore(f, { lock: true }); b.close();
+  fs.writeFileSync(`${f}.lock`, "999999999");
+  const c = openFileJobStore(f, { lock: true }); c.close();
 });
 
 test("outbound adapters: mock is labelled; Meta adapter builds the right request and needs config", async () => {

@@ -1,14 +1,23 @@
 // Executors that really exist today, for SAFE kinds only. Kinds without a real implementation are listed in
 // UNAVAILABLE and fail non-retryably with "executor_unavailable:<reason>". Nothing here is mocked.
 import { execFile } from "node:child_process";
+import net from "node:net";
+import os from "node:os";
+import { randomBytes } from "node:crypto";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 
-export const UNAVAILABLE = {
-  analyze: "no analysis provider is wired to the operator (a Gemini key exists in the owner's vault but is not connected here)",
-  build_branch: "no coding agent or git push credential is wired to the operator; branch builds stay manual",
-  preview: "no Preview deployment target is provisioned or authorised for the operator",
+// Kinds that cannot run in this environment, with the exact missing resource. Computed from env.
+export function describeUnavailable(env = process.env) {
+  const out = {};
+  if (!env.GEMINI_API_KEY || !env.GEMINI_MODEL) out.analyze = "needs GEMINI_API_KEY and GEMINI_MODEL in the operator host env (the owner's free-tier key is in his vault, not connected to the operator); not tested against Google";
+  return out;
+}
+// Limits that are true even when the executor runs (reported with evidence, never hidden).
+export const LIMITS = {
+  build_branch: "creates and builds a LOCAL branch from HEAD in a temp worktree; it writes no code (no coding agent) and does not push (no push credential on the operator)",
+  preview: "boots the app as a LOCAL process and checks it responds; it is not a deployed Vercel/Cloudflare Preview (no deploy target authorised)",
 };
 
 const MINIMAL_ENV = (extra = {}) => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "/tmp", NODE_ENV: "test", ...extra });
@@ -22,7 +31,8 @@ function runNodeTest({ repoRoot, target, signal, timeoutMs }) {
   });
 }
 
-export function createSafeExecutors({ repoRoot, store, testTimeoutMs = 120_000 }) {
+export function createSafeExecutors({ repoRoot, store, testTimeoutMs = 120_000, env = process.env, fetchImpl = fetch }) {
+  const UNAVAILABLE = describeUnavailable(env);
   const root = fs.realpathSync(repoRoot);
   const within = (rel) => {
     const abs = path.resolve(root, rel);
@@ -47,7 +57,7 @@ export function createSafeExecutors({ repoRoot, store, testTimeoutMs = 120_000 }
         `jobs: ${JSON.stringify(h.counts)}`,
         `worker heartbeat: ${h.workerAlive ? "alive" : "not alive"}`,
         `executors available: ${Object.keys(executors).filter((k) => !(k in UNAVAILABLE)).join(", ")}`,
-        `executors unavailable: ${Object.keys(UNAVAILABLE).join(", ")}`,
+        `executors unavailable: ${Object.keys(UNAVAILABLE).join(", ") || "none"}`,
       ] };
     },
     async report() {
@@ -70,6 +80,64 @@ export function createSafeExecutors({ repoRoot, store, testTimeoutMs = 120_000 }
       const head = buf.toString("utf8").split("\n").filter(Boolean).slice(0, 3).join(" | ").slice(0, 300);
       return { ok: true, evidence: [`${rel}: ${buf.length} bytes, sha256 ${createHash("sha256").update(buf).digest("hex").slice(0, 12)}`, head] };
     },
+  };
+  const sh = (cmd, args, opts = {}) => new Promise((resolve) => execFile(cmd, args, { env: MINIMAL_ENV(), maxBuffer: 8 * 1024 * 1024, ...opts }, (err, stdout, stderr) => resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr), killed: Boolean(err?.killed) })));
+  // build_branch: LOCAL branch + build verification. Fixed argv, sanitized name, never pushes.
+  executors.build_branch = async (job, { signal }) => {
+    const raw = /\bbranch\s+([\w.-]{1,50})\b/i.exec(job.text)?.[1];
+    const name = `operator/${raw && !/^(for|to|from|the|a)$/i.test(raw) ? raw : job.id.toLowerCase()}`;
+    if (!/^operator\/[\w.-]{1,50}$/.test(name) || name.includes("..")) return { ok: false, retryable: false, error: "invalid_branch_name" };
+    if ((await sh("git", ["rev-parse", "--verify", "HEAD"], { cwd: root })).code !== 0) return { ok: false, retryable: false, error: "not_a_git_repo_or_no_commits" };
+    if ((await sh("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${name}`], { cwd: root })).code === 0) return { ok: false, retryable: false, error: "branch_already_exists" };
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "op-wt-"));
+    try {
+      const add = await sh("git", ["worktree", "add", "-q", "-b", name, path.join(wt, "w"), "HEAD"], { cwd: root });
+      if (add.code !== 0) return { ok: false, error: "worktree_add_failed" };
+      const w = path.join(wt, "w");
+      const pkg = fs.existsSync(path.join(w, "package.json")) ? JSON.parse(fs.readFileSync(path.join(w, "package.json"), "utf8")) : {};
+      if (!pkg.scripts?.build) return { ok: false, retryable: false, error: "no_build_script_in_package_json" };
+      const b = await sh("npm", ["run", "build"], { cwd: w, signal, timeout: testTimeoutMs });
+      const sha = (await sh("git", ["rev-parse", "--short", "HEAD"], { cwd: w })).stdout.trim();
+      if (b.code !== 0) return { ok: false, error: `build_failed exit=${b.code}` };
+      return { ok: true, evidence: [`local branch ${name} at ${sha}: npm run build exit 0`, `limits: ${LIMITS.build_branch}`] };
+    } finally {
+      await sh("git", ["worktree", "remove", "--force", path.join(wt, "w")], { cwd: root });
+      fs.rmSync(wt, { recursive: true, force: true });
+    }
+  };
+  // preview: boot the app locally with a throwaway data dir and token, probe it, stop it.
+  executors.preview = async (job, { signal }) => {
+    const entry = path.join(root, "src", "start.js");
+    if (!fs.existsSync(entry)) return { ok: false, retryable: false, error: "preview_entry_src_start_js_missing" };
+    const port = await new Promise((res, rej) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); s.on("error", rej); });
+    const data = fs.mkdtempSync(path.join(os.tmpdir(), "op-prev-"));
+    const child = (await import("node:child_process")).spawn(process.execPath, [entry], { cwd: root, stdio: "ignore",
+      env: MINIMAL_ENV({ PORT: String(port), ZOZ_DATA_DIR: data, ZOZ_CONTROL_TOKEN: randomBytes(16).toString("hex") }) });
+    try {
+      let health = null;
+      for (let i = 0; i < 60 && !signal.aborted; i++) {
+        await new Promise((r) => setTimeout(r, 250));
+        try { const r = await fetch(`http://127.0.0.1:${port}/api/health`, { signal: AbortSignal.timeout(2000) }); if (r.status === 200) { health = r.status; break; } } catch {}
+      }
+      if (health !== 200) return { ok: false, error: "preview_health_not_200" };
+      const home = await fetch(`http://127.0.0.1:${port}/`, { signal: AbortSignal.timeout(3000) }).then((r) => r.status).catch(() => 0);
+      if (home !== 200) return { ok: false, error: `preview_root_status_${home}` };
+      return { ok: true, evidence: [`local preview process: GET /api/health 200, GET / 200`, `limits: ${LIMITS.preview}`] };
+    } finally { child.kill("SIGKILL"); fs.rmSync(data, { recursive: true, force: true }); }
+  };
+  // analyze: only when the owner gives the host a Gemini key + model. Sends ONLY the README/docs file named in the command.
+  if (!UNAVAILABLE.analyze) executors.analyze = async (job, { signal }) => {
+    const rel = /\b(README\.md|docs\/[\w./-]+\.md)\b/.exec(job.text)?.[0];
+    const abs = rel ? within(rel) : null;
+    if (!abs || !fs.existsSync(abs)) return { ok: false, retryable: false, error: "analyze_needs_README_or_docs_md_path_in_command" };
+    const r = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`, {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY }, signal,
+      body: JSON.stringify({ contents: [{ parts: [{ text: `Summarise the risks and gaps in this document in 5 bullets.\n\n${fs.readFileSync(abs, "utf8").slice(0, 20000)}` }] }] }),
+    });
+    const d = await r.json().catch(() => ({}));
+    const text = d?.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!r.ok || !text) return { ok: false, error: `analyze_provider_http_${r.status}` };
+    return { ok: true, evidence: [`model output for ${rel} (unverified model text): ${String(text).slice(0, 600)}`] };
   };
   for (const [kind, reason] of Object.entries(UNAVAILABLE)) executors[kind] = async () => ({ ok: false, retryable: false, error: `executor_unavailable: ${reason}` });
   return executors;
