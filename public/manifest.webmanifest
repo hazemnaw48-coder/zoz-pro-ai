@@ -1,9 +1,19 @@
 {
+  "id": "/",
   "name": "ZOZ Pro Control",
   "short_name": "ZOZ Pro",
+  "description": "ZOZ Pro control center: dashboard, tasks, approvals, agents and content factory status.",
   "start_url": "/#control",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#f3f4f6",
   "theme_color": "#111827",
-  "icons": []
+  "categories": ["business", "productivity"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
 }
