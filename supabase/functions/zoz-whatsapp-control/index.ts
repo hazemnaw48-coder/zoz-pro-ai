@@ -286,7 +286,7 @@ async function webhook(req:Request,raw:string) {
       const value=change?.value||{},phone=clean(value?.metadata?.phone_number_id,80);
       const rows=phone?await db("zoz_whatsapp_channels?phone_number_id=eq."+enc(phone)+"&select=*&limit=1"):[];
       const c=Array.isArray(rows)?rows[0]:null;
-      if(!c){ignored++;continue;}
+      if(!c){ignored++;await audit(null,"provider","webhook_channel_unmatched","ignored",{phone_number_id:phone||null}).catch(()=>null);continue;}
       const eventKey=await hash(String(entry?.id||"")+":"+phone+":"+JSON.stringify(value?.messages||[])+":"+JSON.stringify(value?.statuses||[]));
       const events=await db("zoz_whatsapp_webhook_events?on_conflict=provider_event_key",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
         channel_id:c.id,provider_event_key:eventKey,event_type:"messages",phone_number_id:phone,payload_hash:await hash(raw)
