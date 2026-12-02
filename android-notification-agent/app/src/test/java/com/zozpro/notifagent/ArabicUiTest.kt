@@ -10,8 +10,9 @@ class ArabicUiTest {
         val f = File("src/main/java/com/zozpro/notifagent/ui/MainActivity.kt")
         assertTrue("screen file not found from " + File(".").absolutePath, f.exists())
         val src = f.readText()
+        val flat = src.replace(Regex("\\$\\{[^}]*\\}"), "")
         val bad = ArrayList<String>()
-        Regex("(?:Text|label = \\{ Text)\\(\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(src).forEach { m ->
+        Regex("(?<![A-Za-z])Text\\(\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(flat).forEach { m ->
             val literal = m.groupValues[1].replace(Regex("\\$\\{[^}]*\\}"), "").replace(Regex("\\$[A-Za-z]+"), "")
             val cleaned = literal.replace("ZOZ", "")
             if (cleaned.any { it in 'A'..'Z' || it in 'a'..'z' }) bad += m.groupValues[1]
