@@ -43,10 +43,11 @@ export function canAutoSend({ enabled, emergencyStop, mode, safeToAuto, optedOut
 }
 
 /** Build a zero-cost internal triage task from a persisted inbound WhatsApp message. */
-export function buildInboundAgentTask({ ownerId, agentId, messageId, providerMessageId, conversationId, contactId, channelId, sender, text, classification, receivedAt }) {
+export function buildInboundAgentTask({ ownerId, agentId, departmentId, messageId, providerMessageId, conversationId, contactId, channelId, sender, text, classification, receivedAt }) {
   return {
     owner_id: ownerId,
     assigned_agent_id: agentId,
+    department_id: departmentId,
     title: "WhatsApp inbound — review and route customer request",
     objective: "Analyze this inbound customer message, summarize intent and urgency, identify the responsible internal team, and recommend the next safe action. Do not send messages, publish, charge, change customer data, or perform external actions.",
     expected_output: "Structured triage: intent, urgency, summary, recommended department, next action, and any owner approval required.",

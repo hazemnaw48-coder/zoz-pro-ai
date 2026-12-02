@@ -38,7 +38,7 @@ test("auto-send fails closed whenever a safety gate is missing", () => {
 
 test("inbound WhatsApp creates an internal queued triage task without external permissions", () => {
   const task = buildInboundAgentTask({
-    ownerId: "owner-uuid", agentId: "agent-uuid", messageId: "message-uuid",
+    ownerId: "owner-uuid", agentId: "agent-uuid", departmentId: "dept-uuid", messageId: "message-uuid",
     providerMessageId: "wamid.provider", conversationId: "conversation-uuid",
     contactId: "contact-uuid", channelId: "channel-uuid", sender: "+201222748475",
     text: "محتاج أعرف الخدمات", classification: classifyInboundMessage("محتاج أعرف الخدمات"),
@@ -51,4 +51,5 @@ test("inbound WhatsApp creates an internal queued triage task without external p
   assert.equal(task.input.external_actions_allowed, false);
   assert.equal(task.input.outbound_reply_requires_owner_approval, true);
   assert.equal(task.assigned_agent_id, "agent-uuid");
+  assert.equal(task.department_id, "dept-uuid");
 });
