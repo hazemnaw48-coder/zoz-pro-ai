@@ -493,6 +493,16 @@ async function reviewNextPendingTask(owner: string) {
 
 
 let lastHandoffSeedAt = 0;
+// Small in-isolate cache for slow-changing metadata (departments, agents, tool catalog).
+const metaCache = new Map<string, { at: number; value: any }>();
+async function cachedRest(path: string, ttlMs = 600000) {
+  const hit = metaCache.get(path);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const value = await rest(path);
+  metaCache.set(path, { at: Date.now(), value });
+  return value;
+}
+
 async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
   // Egress reduction: handoff seeding runs on every run_next (about once a minute). Only that scheduled path is
   // throttled (throttle=true); accept/QA paths always seed. Skip inside a short interval (env ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC, default 300, 0 = every call as before) and fetch only the
@@ -500,20 +510,27 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
   const minIntervalMs = Math.max(0, Number(Deno.env.get("ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC") ?? 300)) * 1000;
   if (throttle && minIntervalMs && Date.now() - lastHandoffSeedAt < minIntervalMs) return { created: 0, existing: 0, skipped: 0, tasks: [], throttled: true };
   lastHandoffSeedAt = Date.now();
-  const parents = await rest(
-    "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
-    "&status=eq.completed&result->owner_review->>decision=eq.accepted" +
-    "&select=id,title,objective,department_id,assigned_agent_id,priority," +
-    "handoffs:result->handoffs,collab_handoffs:result->collaboration->handoffs,summary:result->>summary,depth:input->>handoff_depth" +
-    "&order=created_at.desc&limit=200"
-  );
+  // One RPC returns only parents that still have an un-created handoff. If the migration is not applied yet
+  // (function missing), fall back to the narrow REST read below, so deploy order does not matter.
+  let parents: any = null;
+  try {
+    parents = await rest("rpc/zoz_pending_handoff_parents", { method: "POST", body: JSON.stringify({ p_owner: owner, p_limit: 200 }) });
+  } catch (_e) {
+    parents = await rest(
+      "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
+      "&status=eq.completed&result->owner_review->>decision=eq.accepted" +
+      "&select=id,title,objective,department_id,assigned_agent_id,priority," +
+      "handoffs:result->handoffs,collab_handoffs:result->collaboration->handoffs,summary:result->>summary,depth:input->>handoff_depth" +
+      "&order=created_at.desc&limit=200"
+    );
+  }
   const parentRows = (Array.isArray(parents) ? parents : []).map((x:any) => ({
     ...x,
     result: { owner_review: { decision: "accepted" }, handoffs: x.handoffs, collaboration: { handoffs: x.collab_handoffs }, summary: x.summary },
     input: { handoff_depth: x.depth }
   }));
-  const departments = await rest("zoz_pro_company_departments?status=eq.active&select=id,department_key");
-  const agents = await rest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
+  const departments = await cachedRest("zoz_pro_company_departments?status=eq.active&select=id,department_key");
+  const agents = await cachedRest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
   const deptIdByKey = new Map((Array.isArray(departments) ? departments : []).map((x:any) => [String(x.department_key), x.id]));
   const agentIdByDept = new Map((Array.isArray(agents) ? agents : []).map((x:any) => [String(x.department_id), x.id]));
   const normalizeHandoffTopic = (value: unknown) =>
@@ -1349,7 +1366,7 @@ Deno.serve(async (req: Request) => {
       const agent = Array.isArray(agents) && agents.length === 1 ? agents[0] : null;
       if (!agent) return reply({ ok: false, ran: false, error: "No active agent configured for this department", task_id: task.id }, 409);
       const allowedTools = await rest("zoz_pro_agent_tool_access?agent_id=eq." + agent.id + "&enabled=eq.true&select=tool_id,access_level");
-      const geminiTool = await rest("zoz_pro_tool_catalog?tool_key=eq.gemini&select=id&limit=1");
+      const geminiTool = await cachedRest("zoz_pro_tool_catalog?tool_key=eq.gemini&select=id&limit=1");
       if (!Array.isArray(geminiTool) || !geminiTool[0] || !Array.isArray(allowedTools) || !allowedTools.some((x:any) => x.tool_id === geminiTool[0].id)) {
         return reply({ ok: false, ran: false, error: "The selected agent is not authorized to use Gemini.", task_id: task.id }, 403);
       }
