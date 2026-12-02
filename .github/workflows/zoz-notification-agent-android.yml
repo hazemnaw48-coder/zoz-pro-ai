@@ -35,8 +35,14 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort -V | tail -n1)"
+          test -n "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" --install "platforms;android-35" "build-tools;35.0.0" "platform-tools"
 
       - name: Set up Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -78,8 +84,10 @@ jobs:
             echo "Forbidden APK permission found"
             exit 1
           fi
+          grep -q 'BIND_NOTIFICATION_LISTENER_SERVICE' "$MANIFEST"
           sha256sum "$APK" | tee SHA256SUMS.txt
           stat -c 'APK_SIZE_BYTES=%s' "$APK" | tee -a SHA256SUMS.txt
+          echo "COMMIT_SHA=${GITHUB_SHA}" | tee -a SHA256SUMS.txt
 
       - name: Upload standalone APK and verification evidence
         uses: actions/upload-artifact@v4
