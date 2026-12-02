@@ -38,12 +38,32 @@ object Classifier {
         "good morning", "good evening", "hello")
     private val thanks = listOf("شكرا", "تسلم", "جزاك الله", "thanks", "thank you", "thx")
 
-    private fun hasAny(t: String, words: List<String>) = words.any { t.contains(it) }
+    private val prefixes = listOf("وال", "ال", "و", "ب", "ل", "ف", "ك")
+
+    /**
+     * Keywords match whole words, not fragments: "دفعة" (a batch) is not "دفع" (pay) and "كامل" is not "كام" (how much).
+     * Multi-word phrases and long keywords of 6+ letters may match inside a longer word.
+     */
+    private fun hasAny(t: String, words: List<String>): Boolean {
+        val tokens = t.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
+        val set = HashSet<String>()
+        for (tok in tokens) {
+            set += tok
+            for (p in prefixes) if (tok.startsWith(p) && tok.length - p.length >= 2) set += tok.substring(p.length)
+        }
+        return words.any { w ->
+            if (w.contains(' ') || w.length >= 6) t.contains(w) else w in set
+        }
+    }
     private fun hasWord(t: String, w: String) = Regex("(^|\\W)" + Regex.escape(w) + "(\\W|$)").containsMatchIn(t)
 
     fun classify(texts: List<String>, allMedia: Boolean): Pair<Category, Priority> {
         if (allMedia) return Category.MEDIA to Priority.NORMAL
-        val raw = texts.joinToString(" ")
+        // Judge the latest message (plus the one before when the latest is a short follow-up). Very long texts are
+        // reports or announcements, not a customer request: they stay GENERAL and go to manual review.
+        val recent = if (texts.size > 1 && texts.last().length < 15) texts.takeLast(2) else texts.takeLast(1)
+        val raw = recent.joinToString(" ")
+        if (raw.length > 220) return Category.OTHER to Priority.NORMAL
         val t = normalize(raw)
         val question = raw.contains('?') || raw.contains('\u061F')
         val cat = when {

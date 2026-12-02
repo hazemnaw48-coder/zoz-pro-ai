@@ -41,4 +41,18 @@ object Drafts {
         if (cat !in actionable) return null
         return if (lang == Lang.AR) "متابعة $who: ${cat.ar}" else "Follow up with $who: ${cat.en}"
     }
+
+    /**
+     * Reply text for a message: the owner's template for this category and language when it passes the text rules,
+     * else the built-in template. A short first name is added for DMs only when it is plain letters.
+     */
+    fun compose(cat: Category, lang: Lang, name: String?, templates: Map<String, String>): String {
+        val custom = templates[cat.name + ":" + lang.name]?.trim()
+        val base = if (custom != null && ReplyGate.textProblem(custom) == null) custom else reply(cat, lang)
+        val first = name?.trim()?.split(" ")?.firstOrNull().orEmpty()
+        val ok = first.length in 2..20 && first.all { it.isLetter() }
+        if (!ok || cat == Category.GREETING && false) return base
+        val withName = (if (lang == Lang.AR) "$first، " else "$first, ") + base
+        return if (ReplyGate.textProblem(withName) == null) withName else base
+    }
 }

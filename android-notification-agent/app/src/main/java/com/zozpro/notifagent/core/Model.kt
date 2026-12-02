@@ -20,7 +20,13 @@ data class AgentConfig(
     val retentionDays: Int = 7,
     /** V2 reply by hand: OFF by default. Even when ON, only whitelisted one-to-one chats and only on an owner tap per message. */
     val replyEnabled: Boolean = false,
-    val replyWhitelist: Set<String> = emptySet()
+    val replyWhitelist: Set<String> = emptySet(),
+    /** V3 automatic reply: OFF by default. Runs only for whitelisted one-to-one chats, after the safety policy. */
+    val autoEnabled: Boolean = false,
+    val autoDailyMax: Int = 20,
+    val autoGapMinutes: Int = 5,
+    /** Owner-edited reply templates, key = "CATEGORY:AR" or "CATEGORY:EN". Validated by ReplyGate.textProblem. */
+    val templates: Map<String, String> = emptyMap()
 )
 
 data class RawLine(val sender: String?, val text: String, val timeMs: Long)
@@ -51,7 +57,7 @@ data class IncomingMessage(
 
 enum class SkipReason {
     CAPTURE_OFF, ACCESS_REVOKED, APP_NOT_SELECTED, GROUP_SUMMARY, ONGOING, CALL, SYSTEM_TEXT,
-    HIDDEN_CONTENT, EXCLUDED, EMPTY, DUPLICATE
+    HIDDEN_CONTENT, EXCLUDED, EMPTY, DUPLICATE, OWN_MESSAGE
 }
 
 sealed class ParseResult {

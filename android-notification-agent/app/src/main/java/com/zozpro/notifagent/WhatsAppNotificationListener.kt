@@ -54,8 +54,15 @@ class WhatsAppNotificationListener : NotificationListenerService() {
             isCall = n.category == Notification.CATEGORY_CALL,
             postedAtMs = s.postTime
         )
-        if (rt.settings.load().replyEnabled && !raw.isGroup && !raw.isGroupSummary) ReplyDispatcher.remember(app, key, n)
-        try { rt.engine.process(raw, System.currentTimeMillis()) } catch (_: Exception) { /* never crash the listener */ }
+        val c0 = rt.settings.load()
+        rt.lastNotificationMs = System.currentTimeMillis()
+        if ((c0.replyEnabled || c0.autoEnabled) && !raw.isGroup && !raw.isGroupSummary) ReplyDispatcher.remember(app, key, n)
+        try {
+            val now = System.currentTimeMillis()
+            val out = rt.engine.process(raw, now)
+            // V3: the only automatic path. Stored messages of allowlisted one-to-one chats go through the gate.
+            for (id in out.stored) rt.autoPipeline.handle(id, now, ReplyDispatcher.sender(applicationContext))
+        } catch (e: Exception) { rt.lastError = e.javaClass.simpleName /* never crash the listener */ }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {

@@ -209,7 +209,19 @@ class MainActivity : ComponentActivity() {
             }
             OutlinedTextField(value = newAllowed, onValueChange = { newAllowed = it }, label = { Text("Allowed chat name") })
             Button(onClick = { if (newAllowed.isNotBlank()) { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist + newAllowed.trim())); newAllowed = "" } }) { Text("Allow chat / سماح") }
-            Text("Nothing is ever sent automatically. Each reply needs your tap on an approved draft. / لا إرسال تلقائي أبدًا.")
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (cfg.autoEnabled) "الرد التلقائي (V3): مفعّل" else "الرد التلقائي (V3): متوقف (الافتراضي)")
+                Switch(checked = cfg.autoEnabled, onCheckedChange = { onChange(cfg.copy(autoEnabled = it)) })
+            }
+            Text("يرد فقط على المحادثات الفردية المسموحة أعلاه، والحالات الحساسة أو الملتبسة تنتظر مراجعتك. حد يومي ${cfg.autoDailyMax} وفاصل ${cfg.autoGapMinutes} دقائق لكل محادثة.")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onChange(cfg.copy(autoDailyMax = (cfg.autoDailyMax - 5).coerceAtLeast(1))) }) { Text("حد يومي -5") }
+                OutlinedButton(onClick = { onChange(cfg.copy(autoDailyMax = (cfg.autoDailyMax + 5).coerceAtMost(100))) }) { Text("حد يومي +5") }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { onChange(cfg.copy(autoGapMinutes = (cfg.autoGapMinutes - 1).coerceAtLeast(1))) }) { Text("فاصل -1") }
+                OutlinedButton(onClick = { onChange(cfg.copy(autoGapMinutes = (cfg.autoGapMinutes + 1).coerceAtMost(120))) }) { Text("فاصل +1") }
+            }
             Text("History is stored only in this app's private storage, as plain text (not encrypted in V1). / السجل محلي وغير مشفر في V1.")
             if (!confirmWipe) {
                 OutlinedButton(onClick = { confirmWipe = true }) { Text("Delete all history / حذف السجل") }

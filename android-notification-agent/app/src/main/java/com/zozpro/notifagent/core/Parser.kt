@@ -38,6 +38,9 @@ object NotificationParser {
         CaptureMode.BUSINESS_ONLY -> app == WaApp.BUSINESS
     }
 
+    private val ownSenders = setOf("you", "me", "أنت", "انت", "أنا", "انا")
+    fun isOwnSender(s: String?): Boolean = s != null && s.trim().lowercase().trimEnd(':') in ownSenders
+
     fun normalizeName(s: String): String = s.trim().lowercase().replace(Regex("\\s+"), " ")
 
     fun isExcluded(m: IncomingMessage, excluded: Set<String>): Boolean {
@@ -62,11 +65,13 @@ object NotificationParser {
         val out = ArrayList<IncomingMessage>()
         var sawHidden = false
         var sawSystem = false
+        var sawOwn = false
         for (line in candidates) {
             val text = line.text.trim()
             if (text.isEmpty()) continue
             if (isSystem(text)) { sawSystem = true; continue }
             if (isHidden(text)) { sawHidden = true; continue }
+            if (isOwnSender(line.sender)) { sawOwn = true; continue }
             var sender = line.sender?.trim().orEmpty()
             var body = text
             if (sender.isEmpty() && raw.isGroup) {
@@ -82,7 +87,7 @@ object NotificationParser {
         }
         if (out.isEmpty()) {
             return ParseResult.Skipped(
-                if (sawHidden) SkipReason.HIDDEN_CONTENT else if (sawSystem) SkipReason.SYSTEM_TEXT else SkipReason.EMPTY
+                if (sawOwn) SkipReason.OWN_MESSAGE else if (sawHidden) SkipReason.HIDDEN_CONTENT else if (sawSystem) SkipReason.SYSTEM_TEXT else SkipReason.EMPTY
             )
         }
         val kept = out.filter { !isExcluded(it, config.excluded) }
