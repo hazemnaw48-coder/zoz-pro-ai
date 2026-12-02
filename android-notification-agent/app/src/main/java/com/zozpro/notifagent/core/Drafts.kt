@@ -51,7 +51,7 @@ object Drafts {
         val base = if (custom != null && ReplyGate.textProblem(custom) == null) custom else reply(cat, lang)
         val first = name?.trim()?.split(" ")?.firstOrNull().orEmpty()
         val ok = first.length in 2..20 && first.all { it.isLetter() }
-        if (!ok || cat == Category.GREETING && false) return base
+        if (!ok) return base
         val withName = (if (lang == Lang.AR) "$first، " else "$first, ") + base
         return if (ReplyGate.textProblem(withName) == null) withName else base
     }

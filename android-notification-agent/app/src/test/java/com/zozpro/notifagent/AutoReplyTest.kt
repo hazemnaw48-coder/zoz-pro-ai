@@ -131,15 +131,15 @@ class AutoReplyTest {
         assertEquals(Status.DRAFT, r.store.all().single().status)
     }
 
-    @Test fun daily_and_hourly_caps_apply() {
+    @Test fun daily_cap_applies() {
         val r = Rig { cfg.copy(autoDailyMax = 3, autoGapMinutes = 1) }
         var t = T0
-        val results = (1..5).map { i ->
+        val results = listOf("alpha", "bravo", "charlie", "delta", "echo").flatMap { w ->
             t += 120_000
-            r.post(dm("question number $i, are you free?".replace(Regex("\\d"), "x"), key = "k$i").let { it.copy(conversationKey = "k$i", lines = listOf(RawLine("Mona", "are you free? $i".replace(Regex("\\d"), "x$i".substring(0, 1)) + " v" + "a".repeat(i), t))) }, t)
-        }.flatten()
+            r.post(dm("can we talk about $w?", t = t), t)
+        }
         assertEquals(3, r.sent.size)
-        assertTrue(results.contains(ReplyResult.BLOCKED_RATE_DAY))
+        assertEquals(ReplyResult.BLOCKED_RATE_DAY, results.last())
     }
 
     @Test fun auto_reply_text_obeys_text_rules_and_stops_after_stop_now_semantics() {
