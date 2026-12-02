@@ -492,12 +492,26 @@ async function reviewNextPendingTask(owner: string) {
 }
 
 
-async function seedAcceptedCompanyHandoffs(owner: string) {
+let lastHandoffSeedAt = 0;
+async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
+  // Egress reduction: handoff seeding runs on every run_next (about once a minute). Only that scheduled path is
+  // throttled (throttle=true); accept/QA paths always seed. Skip inside a short interval (env ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC, default 300, 0 = every call as before) and fetch only the
+  // JSON fields the loop reads instead of full result/input blobs (about 2.1 MB -> 0.46 MB per call).
+  const minIntervalMs = Math.max(0, Number(Deno.env.get("ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC") ?? 300)) * 1000;
+  if (throttle && minIntervalMs && Date.now() - lastHandoffSeedAt < minIntervalMs) return { created: 0, existing: 0, skipped: 0, tasks: [], throttled: true };
+  lastHandoffSeedAt = Date.now();
   const parents = await rest(
     "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
-    "&status=eq.completed&select=id,title,objective,department_id,assigned_agent_id,result,input,priority&order=created_at.desc&limit=200"
+    "&status=eq.completed&result->owner_review->>decision=eq.accepted" +
+    "&select=id,title,objective,department_id,assigned_agent_id,priority," +
+    "handoffs:result->handoffs,collab_handoffs:result->collaboration->handoffs,summary:result->>summary,depth:input->>handoff_depth" +
+    "&order=created_at.desc&limit=200"
   );
-  const parentRows = Array.isArray(parents) ? parents : [];
+  const parentRows = (Array.isArray(parents) ? parents : []).map((x:any) => ({
+    ...x,
+    result: { owner_review: { decision: "accepted" }, handoffs: x.handoffs, collaboration: { handoffs: x.collab_handoffs }, summary: x.summary },
+    input: { handoff_depth: x.depth }
+  }));
   const departments = await rest("zoz_pro_company_departments?status=eq.active&select=id,department_key");
   const agents = await rest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
   const deptIdByKey = new Map((Array.isArray(departments) ? departments : []).map((x:any) => [String(x.department_key), x.id]));
@@ -507,11 +521,12 @@ async function seedAcceptedCompanyHandoffs(owner: string) {
       .replace(/[؟?!.,،؛:]+/g, "").replace(/\s+/g, " ");
   const existingTaskRows = await rest(
     "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
-    "&status=in.(queued,running,awaiting_owner,completed)&select=id,status,input&order=created_at.desc&limit=500"
+    "&status=in.(queued,running,awaiting_owner,completed)&input->execution->>operation=eq.create_content_script" +
+    "&select=id,status,input:input->execution&order=created_at.desc&limit=500"
   );
   const existingContentTaskKeys = new Set((Array.isArray(existingTaskRows) ? existingTaskRows : [])
     .map((row:any) => {
-      const execution = row?.input?.execution;
+      const execution = row?.input;
       if (execution?.operation !== "create_content_script") return "";
       return clean(execution.channel_id, 40) + "|" + normalizeHandoffTopic(execution.topic);
     }).filter(Boolean));
@@ -1321,7 +1336,7 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "run_next") {
-      const handoffDispatch = await seedAcceptedCompanyHandoffs(owner);
+      const handoffDispatch = await seedAcceptedCompanyHandoffs(owner, true);
       const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + owner + "&status=eq.queued&select=*&order=priority.asc,created_at.asc&limit=1");
       if (!Array.isArray(queued) || !queued.length) {
         const reviewResponse = await reviewNextPendingTask(owner);
