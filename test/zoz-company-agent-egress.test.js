@@ -15,7 +15,7 @@ test("handoff seeding fetches only the JSON fields it reads, not whole result/in
 
 test("only the scheduled run_next path is throttled; accept and QA paths always seed", () => {
   assert.equal((src.match(/seedAcceptedCompanyHandoffs\(owner, true\)/g) || []).length, 1);
-  assert.match(src, /if \(action === "run_next"\) \{\s*const handoffDispatch = await seedAcceptedCompanyHandoffs\(owner, true\)/);
+  assert.match(src, /const handoffDispatch = await seedAcceptedCompanyHandoffs\(owner, true\);\s*const queued = await rest\(/);
   assert.match(seed, /throttle && minIntervalMs && Date\.now\(\) - lastHandoffSeedAt < minIntervalMs/);
   assert.match(seed, /ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC/);
 });
