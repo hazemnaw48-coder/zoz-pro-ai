@@ -11,7 +11,8 @@ import com.zozpro.notifagent.core.WaApp
 
 /**
  * Reads WhatsApp / WhatsApp Business notifications as Android shows them, after the user grants Notification access.
- * Reads only the notification title and text. Never clicks, replies, dismisses, or opens WhatsApp data.
+ * Reads only the notification title and text. Never dismisses or opens WhatsApp data. It only remembers the Reply
+ * action in memory; sending happens only from an owner tap in the app (ReplyGate).
  * Capture is off by default and re-checked on every notification, so the Stop switch takes effect immediately.
  */
 class WhatsAppNotificationListener : NotificationListenerService() {
@@ -53,6 +54,15 @@ class WhatsAppNotificationListener : NotificationListenerService() {
             isCall = n.category == Notification.CATEGORY_CALL,
             postedAtMs = s.postTime
         )
+        if (rt.settings.load().replyEnabled && !raw.isGroup && !raw.isGroupSummary) ReplyDispatcher.remember(app, key, n)
         try { rt.engine.process(raw, System.currentTimeMillis()) } catch (_: Exception) { /* never crash the listener */ }
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification?) {
+        val s = sbn ?: return
+        val app = WaApp.fromPackage(s.packageName) ?: return
+        val n = s.notification ?: return
+        val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        ReplyDispatcher.forget(app, (n.shortcutId ?: s.tag ?: title ?: "").ifEmpty { "unknown" })
     }
 }
