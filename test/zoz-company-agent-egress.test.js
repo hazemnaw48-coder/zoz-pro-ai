@@ -19,3 +19,7 @@ test("only the scheduled run_next path is throttled; accept and QA paths always 
   assert.match(seed, /throttle && minIntervalMs && Date\.now\(\) - lastHandoffSeedAt < minIntervalMs/);
   assert.match(seed, /ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC/);
 });
+
+test("run_next never picks a queued task without a department (avoids department_id=eq.null 400 loop)", () => {
+  assert.match(src, /status=eq\.queued&department_id=not\.is\.null&select=\*&order=priority\.asc/);
+});

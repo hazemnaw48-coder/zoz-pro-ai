@@ -1337,7 +1337,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "run_next") {
       const handoffDispatch = await seedAcceptedCompanyHandoffs(owner, true);
-      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + owner + "&status=eq.queued&select=*&order=priority.asc,created_at.asc&limit=1");
+      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + owner + "&status=eq.queued&department_id=not.is.null&select=*&order=priority.asc,created_at.asc&limit=1"); // department_id=not.is.null: a queued task without a department made the next query use department_id=eq.null (HTTP 400) every minute and blocked the queue
       if (!Array.isArray(queued) || !queued.length) {
         const reviewResponse = await reviewNextPendingTask(owner);
         const reviewData = await reviewResponse.clone().json().catch(() => ({}));
