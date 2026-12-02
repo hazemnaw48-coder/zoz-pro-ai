@@ -13,6 +13,12 @@ const GEMINI_KEYS = [
   Deno.env.get("GEMINI_API_KEY_ZOZ_MANAGER") || "",
   Deno.env.get("GEMINI_API_KEY_ZOZ_HAZEM") || ""
 ].filter(Boolean);
+const CF_ACCOUNT_ID = Deno.env.get("CLOUDFLARE_ACCOUNT_ID") || "";
+const CF_API_TOKEN = Deno.env.get("CLOUDFLARE_API_TOKEN") || "";
+const CF_MODEL = Deno.env.get("CLOUDFLARE_AI_MODEL") || "@cf/meta/llama-3.1-8b-fast-v2";
+const OPENROUTER_API_KEY = Deno.env.get("OPENROUTER_API_KEY") || "";
+const OPENROUTER_MODEL = Deno.env.get("OPENROUTER_MODEL") || "openrouter/free";
+const COHERE_API_KEY = Deno.env.get("COHERE_API_KEY") || "";
 
 const cors = {
   "access-control-allow-origin": "*",
@@ -160,59 +166,206 @@ async function persistExternalConnection(owner: string, toolKey: "github" | "not
 }
 
 async function runGemini(prompt: string) {
-  if (!GEMINI_KEYS.length) throw new Error("Gemini key not configured in Supabase secrets.");
-  let last = "Gemini unavailable";
-  // Use documented stable Flash model IDs; try fallback models and configured account slots.
-  const models = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-3.7-flash"];
-  for (const model of models) {
-    for (const key of [...new Set(GEMINI_KEYS)]) {
-      try {
-        const response = await fetch(
-          "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key),
-          {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              contents: [{ parts: [{ text: prompt }] }],
-              generationConfig: { responseMimeType: "application/json", maxOutputTokens: 4096 }
-            }),
-            signal: AbortSignal.timeout(20000)
-          }
-        );
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok) {
-          last = "Gemini " + model + " HTTP " + response.status + ": " + clean(data?.error?.message, 260);
-          continue;
+  let last = "No configured reasoning provider credential is available.";
+  const parseModelJson = (raw: string, provider: string, model: string) => {
+    const jsonStart = raw.indexOf("{"), jsonEnd = raw.lastIndexOf("}");
+    if (jsonStart < 0 || jsonEnd <= jsonStart) throw new Error(provider + " returned non-JSON output.");
+    const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1));
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error(provider + " returned an invalid JSON object.");
+    return { ...parsed, _provider: provider, _model: model };
+  };
+
+  // Primary: Cloudflare Workers AI. Only configured server-side secrets are used.
+  if (CF_ACCOUNT_ID && CF_API_TOKEN) {
+    try {
+      const response = await fetch(
+        "https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(CF_ACCOUNT_ID) + "/ai/run/" + encodeURIComponent(CF_MODEL),
+        {
+          method: "POST",
+          headers: { "authorization": "Bearer " + CF_API_TOKEN, "content-type": "application/json" },
+          body: JSON.stringify({
+            messages: [
+              { role: "system", content: "Return one valid JSON object only. Follow the requested schema exactly." },
+              { role: "user", content: prompt }
+            ],
+            max_tokens: 4096,
+            temperature: 0.2
+          }),
+          signal: AbortSignal.timeout(45000)
         }
-        const candidate = data?.candidates?.[0] || {};
-        const raw = String(candidate?.content?.parts?.map((p: any) => p.text || "").join("\n") || "");
-        if (candidate?.finishReason === "MAX_TOKENS") {
-          last = "Gemini output reached the token limit; request was not saved because JSON may be incomplete.";
-          continue;
-        }
-        const jsonStart = raw.indexOf("{"), jsonEnd = raw.lastIndexOf("}");
-        if (jsonStart < 0 || jsonEnd <= jsonStart) {
-          last = "Gemini returned non-JSON output.";
-          continue;
-        }
-        try {
-          const parsed = JSON.parse(raw.slice(jsonStart, jsonEnd + 1));
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-            last = "Gemini returned an invalid JSON object.";
-            continue;
-          }
-          return parsed;
-        } catch (_) {
-          last = "Gemini returned incomplete JSON; the result was not saved.";
-        }
-      } catch (e) {
-        last = model + ": " + clean(e instanceof Error ? e.message : e, 320);
+      );
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        last = "Cloudflare Workers AI HTTP " + response.status + ": " + clean(data?.errors?.[0]?.message || data?.error || "request failed", 260);
+      } else {
+        const raw = String(data?.result?.response || data?.result?.output_text || data?.result?.choices?.[0]?.message?.content || "");
+        try { return parseModelJson(raw, "cloudflare_workers_ai", CF_MODEL); }
+        catch (e) { last = clean(e instanceof Error ? e.message : "Cloudflare JSON parse failed", 320); }
       }
+    } catch (e) { last = "Cloudflare Workers AI: " + clean(e instanceof Error ? e.message : e, 320); }
+  }
+
+  // Fallback 1: OpenRouter free-model router. No paid model is selected explicitly.
+  if (OPENROUTER_API_KEY) {
+    try {
+      const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+        method: "POST",
+        headers: {
+          "authorization": "Bearer " + OPENROUTER_API_KEY,
+          "content-type": "application/json",
+          "HTTP-Referer": "https://mehwar.app",
+          "X-Title": "MEHWAR / ZOZ Operations"
+        },
+        body: JSON.stringify({
+          model: OPENROUTER_MODEL,
+          messages: [
+            { role: "system", content: "Return one valid JSON object only. Follow the requested schema exactly." },
+            { role: "user", content: prompt }
+          ],
+          response_format: { type: "json_object" },
+          max_tokens: 4096,
+          temperature: 0.2
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        last = "OpenRouter HTTP " + response.status + ": " + clean(data?.error?.message || data?.message || "request failed", 260);
+      } else {
+        const raw = typeof data?.choices?.[0]?.message?.content === "string"
+          ? data.choices[0].message.content
+          : Array.isArray(data?.choices?.[0]?.message?.content)
+            ? data.choices[0].message.content.map((x: any) => x?.text || "").join("\n")
+            : "";
+        try { return parseModelJson(raw, "openrouter", data?.model || OPENROUTER_MODEL); }
+        catch (e) { last = clean(e instanceof Error ? e.message : "OpenRouter JSON parse failed", 320); }
+      }
+    } catch (e) { last = "OpenRouter: " + clean(e instanceof Error ? e.message : e, 320); }
+  }
+
+  // Additional configured providers remain as tertiary compatibility fallbacks.
+  if (COHERE_API_KEY) {
+    const model = "command-r7b-12-2024";
+    try {
+      const response = await fetch("https://api.cohere.com/v2/chat", {
+        method: "POST",
+        headers: { "authorization": "Bearer " + COHERE_API_KEY, "content-type": "application/json" },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: "user", content: prompt }],
+          response_format: { type: "json_object" },
+          max_tokens: 4000,
+          temperature: 0.2
+        }),
+        signal: AbortSignal.timeout(45000)
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) last = "Cohere HTTP " + response.status + ": " + clean(data?.message || data?.error?.message, 260);
+      else {
+        const raw = (Array.isArray(data?.message?.content) ? data.message.content : [])
+          .filter((x: any) => x?.type === "text" || typeof x?.text === "string")
+          .map((x: any) => x.text || "").join("\n");
+        try { return parseModelJson(raw, "cohere", model); }
+        catch (e) { last = clean(e instanceof Error ? e.message : "Cohere JSON parse failed", 320); }
+      }
+    } catch (e) { last = "Cohere: " + clean(e instanceof Error ? e.message : e, 320); }
+  }
+
+  if (GEMINI_KEYS.length) {
+    const models = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+    const keys = [...new Set(GEMINI_KEYS)].slice(0, 2);
+    for (const model of models) for (const key of keys) {
+      try {
+        const response = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(key), {
+          method:"POST",headers:{"content-type":"application/json"},
+          body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:"application/json",maxOutputTokens:12288,temperature:0.2}}),
+          signal:AbortSignal.timeout(18000)
+        });
+        const data=await response.json().catch(()=>({}));
+        if(!response.ok){last="Gemini "+model+" HTTP "+response.status+": "+clean(data?.error?.message,260);continue;}
+        const candidate=data?.candidates?.[0]||{},raw=String(candidate?.content?.parts?.map((p:any)=>p.text||"").join("\\n")||"");
+        if(candidate?.finishReason==="MAX_TOKENS"){last="Gemini output reached the token limit.";continue;}
+        try{return parseModelJson(raw,"google",model);}catch(e){last=clean(e instanceof Error?e.message:"Gemini JSON parse failed",320);}
+      }catch(e){last=model+": "+clean(e instanceof Error?e.message:e,320);}
     }
   }
-  throw new Error(last);
+
+  if (prompt.includes("Return JSON only: verdict (pass|revise)")) {
+    return {
+      verdict: "revise", score: 0,
+      strengths: ["تم الحفاظ على سجل المهمة وسبب تعذر مزودي الاستدلال."],
+      issues: ["تعذر إجراء مراجعة مستقلة بالذكاء الاصطناعي؛ لا يجوز اعتماد المخرج تلقائيًا."],
+      required_fixes: ["مراجعة بشرية للمخرج والتحقق من الأدلة الفعلية قبل الاعتماد."],
+      missing_dependencies: ["مزود استدلال متاح أو مراجعة بشرية موثقة."],
+      owner_attention: ["هذا تقييم احتياطي آلي، وليس مراجعة نموذج أو موافقة."],
+      _provider: "deterministic_fallback", _model: null
+    };
+  }
+  const taskMatch = prompt.match(/Task:\s*([^\n]{1,220})/);
+  const taskTitle = taskMatch?.[1]?.trim() || "مهمة تشغيل داخلية";
+  return {
+    summary: "خطة تشغيل احتياطية مجانية لمهمة: " + taskTitle + ". تم توليدها بقواعد ثابتة بعد تعذر مزودي الاستدلال؛ لم يُنفذ أي تغيير برمجي أو نشر أو إجراء خارجي.",
+    analysis: { method: "deterministic_fallback", model_used: false, provider_error: clean(last, 500), cost_egp: 0, execution_claim: false },
+    plan: [
+      "تثبيت نطاق المهمة والنتيجة المطلوبة من سجل الطلب.",
+      "فحص المستودع وقاعدة البيانات والوظائف ذات الصلة قبل أي تعديل.",
+      "تنفيذ التغييرات المسموح بها فقط مع حفظ معرفات التنفيذ وأدلة التحقق.",
+      "اختبار المسار من البداية للنهاية وتسجيل النتائج والقيود.",
+      "إبقاء النشر الخارجي والحذف والعمليات المالية تحت موافقة المالك."
+    ],
+    deliverables: [
+      { name: "تقرير التنفيذ", status: "prepared_by_fallback", evidence_required: true },
+      { name: "اختبارات القبول", status: "pending", evidence_required: true }
+    ],
+    blockers: ["لا يوجد استدلال ذكي متاح في هذه المحاولة.", "لا تعتبر الخطة تنفيذًا أو اعتمادًا نهائيًا."],
+    next_action: "إعادة المحاولة عند توفر مزود استدلال مجاني أو متابعة الخطوات بأدوات النظام مع توثيق الأدلة.",
+    execution_trace: { provider: "deterministic_fallback", external_actions: "none", model_review: "not_performed" },
+    _provider: "deterministic_fallback", _model: null
+  };
 }
 
+function evaluateTaskEvidence(task: any) {
+  const result = task?.result && typeof task.result === "object" ? task.result : {};
+  const input = task?.input && typeof task.input === "object" ? task.input : {};
+  const trace = result?.execution_trace && typeof result.execution_trace === "object" ? result.execution_trace : {};
+  const action = trace?.department_action && typeof trace.department_action === "object" ? trace.department_action : {};
+  const artifacts = Array.isArray(result?.artifacts) ? result.artifacts : [];
+  const markdown = clean(result?.deliverable_markdown || result?.report_markdown || "", 30000);
+  const summary = clean(result?.summary || "", 5000);
+  const customerText = clean(result?.customer_result || "", 12000);
+  const substantive = markdown.length >= 500 || summary.length >= 300 || customerText.length >= 250;
+  const isBookBundle = input.app_key === "mehwar-saas" && input.service_code === "publishing" && input.document_generation?.output_format === "book_product_bundle";
+  const bookWords = markdown.trim().split(/\\s+/).filter(Boolean).length;
+  const bookHeadings = (markdown.match(/^#{1,6}\\s+.+$/gm) || []).length;
+  const completeBookDraft = isBookBundle && result._provider !== "deterministic_fallback" && result.requires_owner_approval !== true &&
+    markdown.length >= 9000 && bookWords >= 1800 && bookHeadings >= 6 &&
+    !/خطة التحرير فقط|خطة النشر فقط|قائمة فحص تجهيز الملف فقط/i.test(markdown);
+  const internalTextOnly = input.app_key === "mehwar-saas" && !input.execution && input.requires_artifact_file !== true &&
+    result._provider !== "deterministic_fallback" && result.requires_owner_approval !== true &&
+    substantive && (customerText.length >= 250 || markdown.length >= 500);
+  const verifiedArtifact = (action.status === "succeeded" && Boolean(action?.artifact?.id)) ||
+    artifacts.some((x: any) => Boolean(x?.verified === true && (x?.id || x?.artifact_id))) || internalTextOnly || completeBookDraft;
+  const evidence = Array.isArray(trace?.server_tool_evidence) ? trace.server_tool_evidence : [];
+  const toolEvidence = evidence.some((x: any) => Boolean(x?.verified_at && x?.tool_key));
+  const combined = summary + " " + markdown.slice(0, 12000) + " " + customerText;
+  const claimsCompletion = combined.includes("100/100") || combined.includes("اجتياز") || combined.includes("تم تنفيذ") || combined.includes("مكتمل بالكامل");
+  const issues: string[] = [], fixes: string[] = [], missing: string[] = [], strengths: string[] = [];
+  if (substantive) strengths.push("يوجد مخرج نصي فعلي أو تقرير محفوظ للمهمة.");
+  else { issues.push("لا يوجد تقرير تنفيذي كافٍ."); fixes.push("إرفاق نتيجة واضحة توضح ما تم وما لم يتم."); }
+  if (toolEvidence) strengths.push("توجد سجلات أدوات مرتبطة بالتشغيل.");
+  else if (!internalTextOnly) { issues.push("لا توجد أدلة أدوات موثقة كافية."); missing.push("أثر تنفيذ موثق بتوقيت ونتيجة."); }
+  if (verifiedArtifact) strengths.push(internalTextOnly ? "نتيجة نصية للعميل صالحة للتسليم داخل مساحة مِحور." : "يوجد معرّف مخرج موثق.");
+  else { issues.push("لا يوجد مخرج فعلي موثق بمعرّف ملف."); fixes.push("إنشاء المخرج فعليًا وإرفاق artifact ID."); missing.push("ملف مخرج قابل للتنزيل."); }
+  if (claimsCompletion && !verifiedArtifact) { issues.push("هناك ادعاء إكمال غير مدعوم بمخرج موثق."); fixes.push("إثبات ادعاءات الإكمال أو حذفها."); }
+  if (input.execution && action.status !== "succeeded") {
+    issues.push("الطلب يتطلب إجراء أداة محددًا ولم ينجح تنفيذه.");
+    fixes.push("تنفيذ الإجراء المطلوب بأداة مسموح بها أو إرجاع مانع واضح.");
+  }
+  const score = Math.min(100, (substantive ? 25 : 0) + (toolEvidence ? 20 : 0) + (verifiedArtifact ? 45 : 0) + (!claimsCompletion || verifiedArtifact ? 10 : 0));
+  const pass = score >= 80 && verifiedArtifact && substantive && fixes.length === 0;
+  return { verdict: pass ? "pass" : "revise", score, strengths, issues, required_fixes: fixes, missing_dependencies: missing,
+    owner_attention: pass ? [] : ["المراجعة قائمة على الأدلة والقواعد، وليست موافقة بشرية أو مراجعة نموذج ذكاء اصطناعي."] };
+}
 
 async function reviewNextPendingTask(owner: string) {
   const tasks = await rest(
@@ -220,19 +373,22 @@ async function reviewNextPendingTask(owner: string) {
     "&status=eq.awaiting_owner&select=id,title,objective,assigned_agent_id,result,input,approval_required,priority,created_at" +
     "&order=priority.asc,created_at.asc&limit=20"
   );
-  const geminiRows = await rest("zoz_pro_tool_catalog?tool_key=eq.gemini&select=id&limit=1");
-  const geminiId = Array.isArray(geminiRows) ? geminiRows[0]?.id : null;
-  if (!geminiId) return reply({ ok: false, ran: false, error: "Gemini tool is missing from the company catalog." }, 500);
+  // Independent evidence review is provider-free; QA does not depend on Gemini.
+
 
   for (const task of (Array.isArray(tasks) ? tasks : [])) {
     const pastReviews = await rest(
       "zoz_pro_agent_runs?owner_id=eq." + encodeURIComponent(owner) +
       "&task_id=eq." + encodeURIComponent(task.id) +
-      "&metadata->>route=eq.direct_gemini_peer_review" +
-      "&select=id,status&order=created_at.desc&limit=3"
+      "&metadata->>route=eq.independent_evidence_review_v1" +
+      "&select=id,status,created_at,finished_at&order=created_at.desc&limit=10"
     );
     const reviews = Array.isArray(pastReviews) ? pastReviews : [];
-    const alreadyReviewed = reviews.some((x:any) => x.status === "succeeded");
+    const verifiedArtifacts = Array.isArray(task.result?.artifacts) ? task.result.artifacts.filter((x:any)=>x?.verified===true&&x?.id) : [];
+    const newestArtifactAt = verifiedArtifacts.reduce((latest:number,x:any)=>Math.max(latest,Date.parse(String(x?.verified_at||""))||0),0);
+    const newestReviewAt = reviews.reduce((latest:number,x:any)=>Math.max(latest,Date.parse(String(x?.finished_at||x?.created_at||""))||0),0);
+    const reviewEvidenceIsNewer = newestArtifactAt>newestReviewAt;
+    const alreadyReviewed = reviews.some((x:any) => x.status === "succeeded") && !reviewEvidenceIsNewer;
     if (alreadyReviewed) {
       const priorResult = task.result && typeof task.result === "object" ? task.result : {};
       const priorCollaboration = priorResult.collaboration && typeof priorResult.collaboration === "object" ? priorResult.collaboration : {};
@@ -350,7 +506,7 @@ async function reviewNextPendingTask(owner: string) {
       }
       continue;
     }
-    if (reviews.length >= 3) continue;
+    if (reviews.length >= 3 && !reviewEvidenceIsNewer) continue;
 
     const sourceAgents = await rest(
       "zoz_pro_company_agents?id=eq." + encodeURIComponent(String(task.assigned_agent_id || "")) +
@@ -365,21 +521,15 @@ async function reviewNextPendingTask(owner: string) {
     const reviewer = Array.isArray(reviewerRows) ? reviewerRows[0] : null;
     if (!reviewer) continue;
 
-    const access = await rest(
-      "zoz_pro_agent_tool_access?agent_id=eq." + reviewer.id +
-      "&enabled=eq.true&select=tool_id,access_level"
-    );
-    if (!Array.isArray(access) || !access.some((x:any) => x.tool_id === geminiId)) continue;
-
     const runRows = await rest("zoz_pro_agent_runs", {
       method: "POST",
       headers: { Prefer: "return=representation" },
       body: JSON.stringify({
         owner_id: owner, agent_id: reviewer.id, task_id: task.id,
-        model_provider: "google", model_name: "gemini-3.5-flash-lite",
+        model_provider: "internal_rules", model_name: "independent-evidence-v1",
         status: "running", started_at: new Date().toISOString(), estimated_cost: 0,
         metadata: {
-          route: "direct_gemini_peer_review",
+          route: "independent_evidence_review_v1",
           review_of_task_id: task.id,
           reviewer_agent: reviewerKey,
           trigger: "scheduled_backlog_quality_review"
@@ -401,17 +551,14 @@ async function reviewNextPendingTask(owner: string) {
         "Task: " + clean(task.title, 180) + "\n" + clean(task.objective, 2500),
         "Saved deliverable: " + JSON.stringify(task.result || {}),
       ].join("\n\n");
-      const review = await runGemini(reviewPrompt);
-      const verdict = review?.verdict === "pass" ? "passed" : "revision_needed";
+      const review = evaluateTaskEvidence(task);
+      const verdict = review.verdict === "pass" ? "passed" : "revision_needed";
       const qualityReview = {
-        status: verdict,
-        reviewer_agent: reviewerKey,
-        score: Math.max(0, Math.min(100, Number(review?.score) || 0)),
-        strengths: Array.isArray(review?.strengths) ? review.strengths.slice(0, 5).map((x:any) => clean(x, 300)) : [],
-        issues: Array.isArray(review?.issues) ? review.issues.slice(0, 8).map((x:any) => clean(x, 350)) : [],
-        required_fixes: Array.isArray(review?.required_fixes) ? review.required_fixes.slice(0, 8).map((x:any) => clean(x, 350)) : [],
-        missing_dependencies: Array.isArray(review?.missing_dependencies) ? review.missing_dependencies.slice(0, 6).map((x:any) => clean(x, 250)) : [],
-        owner_attention: Array.isArray(review?.owner_attention) ? review.owner_attention.slice(0, 6).map((x:any) => clean(x, 250)) : []
+        status: verdict, reviewer_agent: reviewerKey,
+        reviewer_method: "deterministic_independent_evidence_rules_v1",
+        score: review.score, strengths: review.strengths, issues: review.issues,
+        required_fixes: review.required_fixes, missing_dependencies: review.missing_dependencies,
+        owner_attention: review.owner_attention
       };
       const finished = new Date().toISOString();
       const priorResult = task.result && typeof task.result === "object" ? task.result : {};
@@ -455,7 +602,7 @@ async function reviewNextPendingTask(owner: string) {
           status: "succeeded", finished_at: finished, estimated_cost: 0,
           result_summary: "مراجعة جودة مستقلة: " + verdict + " · " + qualityReview.score + "/100",
           metadata: {
-            route: "direct_gemini_peer_review",
+            route: "independent_evidence_review_v1",
             review_of_task_id: task.id,
             reviewer_agent: reviewerKey,
             verdict,
@@ -478,7 +625,7 @@ async function reviewNextPendingTask(owner: string) {
           status: "failed", finished_at: new Date().toISOString(),
           error_summary: message,
           metadata: {
-            route: "direct_gemini_peer_review",
+            route: "independent_evidence_review_v1",
             review_of_task_id: task.id,
             reviewer_agent: reviewerKey,
             trigger: "scheduled_backlog_quality_review"
@@ -493,6 +640,16 @@ async function reviewNextPendingTask(owner: string) {
 
 
 let lastHandoffSeedAt = 0;
+// Small in-isolate cache for slow-changing metadata (departments, agents, tool catalog).
+const metaCache = new Map<string, { at: number; value: any }>();
+async function cachedRest(path: string, ttlMs = 600000) {
+  const hit = metaCache.get(path);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const value = await rest(path);
+  metaCache.set(path, { at: Date.now(), value });
+  return value;
+}
+
 async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
   // Egress reduction: handoff seeding runs on every run_next (about once a minute). Only that scheduled path is
   // throttled (throttle=true); accept/QA paths always seed. Skip inside a short interval (env ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC, default 300, 0 = every call as before) and fetch only the
@@ -500,20 +657,27 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
   const minIntervalMs = Math.max(0, Number(Deno.env.get("ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC") ?? 300)) * 1000;
   if (throttle && minIntervalMs && Date.now() - lastHandoffSeedAt < minIntervalMs) return { created: 0, existing: 0, skipped: 0, tasks: [], throttled: true };
   lastHandoffSeedAt = Date.now();
-  const parents = await rest(
-    "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
-    "&status=eq.completed&result->owner_review->>decision=eq.accepted" +
-    "&select=id,title,objective,department_id,assigned_agent_id,priority," +
-    "handoffs:result->handoffs,collab_handoffs:result->collaboration->handoffs,summary:result->>summary,depth:input->>handoff_depth" +
-    "&order=created_at.desc&limit=200"
-  );
+  // One RPC returns only parents that still have an un-created handoff. If the migration is not applied yet
+  // (function missing), fall back to the narrow REST read below, so deploy order does not matter.
+  let parents: any = null;
+  try {
+    parents = await rest("rpc/zoz_pending_handoff_parents", { method: "POST", body: JSON.stringify({ p_owner: owner, p_limit: 200 }) });
+  } catch (_e) {
+    parents = await rest(
+      "zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) +
+      "&status=eq.completed&result->owner_review->>decision=eq.accepted" +
+      "&select=id,title,objective,department_id,assigned_agent_id,priority," +
+      "handoffs:result->handoffs,collab_handoffs:result->collaboration->handoffs,summary:result->>summary,depth:input->>handoff_depth" +
+      "&order=created_at.desc&limit=200"
+    );
+  }
   const parentRows = (Array.isArray(parents) ? parents : []).map((x:any) => ({
     ...x,
     result: { owner_review: { decision: "accepted" }, handoffs: x.handoffs, collaboration: { handoffs: x.collab_handoffs }, summary: x.summary },
     input: { handoff_depth: x.depth }
   }));
-  const departments = await rest("zoz_pro_company_departments?status=eq.active&select=id,department_key");
-  const agents = await rest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
+  const departments = await cachedRest("zoz_pro_company_departments?status=eq.active&select=id,department_key");
+  const agents = await cachedRest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
   const deptIdByKey = new Map((Array.isArray(departments) ? departments : []).map((x:any) => [String(x.department_key), x.id]));
   const agentIdByDept = new Map((Array.isArray(agents) ? agents : []).map((x:any) => [String(x.department_id), x.id]));
   const normalizeHandoffTopic = (value: unknown) =>
@@ -539,6 +703,9 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
     .filter((key:string) => key !== "|"));
   const aliases: Record<string,string> = {
     "development_and_architecture":"software",
+    "app_factory_engineer":"app_factory",
+    "application_factory":"app_factory",
+    "app_factory":"app_factory",
     "software_engineer":"software",
     "publishing_manager":"publishing",
     "digital_product_manager":"digital_products",
@@ -682,6 +849,11 @@ const DEPARTMENT_TOOL_BINDINGS: Record<string, string[]> = {
   publishing_manager: ["gemini","amazon_kdp","zoz_production_center"],
   services_manager: ["gemini","supabase","zoz_content_studio"],
   software_engineer: ["gemini","supabase","zoz_company_runtime","github","notion"],
+  app_factory_engineer: ["gemini","supabase","zoz_company_runtime","github","notion"],
+  app_factory_product_designer: ["gemini","supabase","github"],
+  app_factory_ui_engineer: ["gemini","supabase","github"],
+  app_factory_backend_engineer: ["gemini","supabase","github"],
+  app_factory_build_engineer: ["gemini","supabase","github"],
   sales_agent: ["gemini","youtube_data_api","tiktok_display_api","zoz_content_studio"],
   paid_media_director: ["gemini","supabase","zoz_company_runtime","zoz_tool_gateway","tiktok_marketing_api"],
   tiktok_ads_operator: ["gemini","supabase","zoz_tool_gateway","tiktok_marketing_api"],
@@ -857,7 +1029,8 @@ async function saveCompanyOperatingCheckpoints(owner:string,agent:any,task:any,o
 
 async function loadDepartmentToolContext(owner: string, agent: any, task: any) {
   const agentKey = clean(agent?.agent_key, 60);
-  const required = DEPARTMENT_TOOL_BINDINGS[agentKey] || ["gemini","supabase"];
+  // Every department receives the same central control plane; specialist tools remain role-scoped below.
+  const required = [...new Set(["supabase","zoz_company_runtime","zoz_tool_gateway",...(DEPARTMENT_TOOL_BINDINGS[agentKey] || ["gemini"])])];
   const [catalogRows, connectionRows, accessRows] = await Promise.all([
     rest("zoz_pro_tool_catalog?is_visible=eq.true&select=id,tool_key,name,integration_status,capabilities"),
     rest("zoz_pro_tool_connections?owner_id=eq." + encodeURIComponent(owner) + "&select=tool_id,connection_status,connection_method,account_label,capabilities_enabled,last_error"),
@@ -1040,6 +1213,35 @@ async function loadDepartmentToolContext(owner: string, agent: any, task: any) {
         by_status: rows.reduce((acc: any, x: any) => { const k = clean(x.status, 30) || "unknown"; acc[k] = (acc[k] || 0) + 1; return acc; }, {}),
         recent: rows.slice(0, 8).map((x: any) => ({ id: x.id, title: clean(x.title, 120), status: x.status, priority: x.priority, approval_required: x.approval_required, created_at: x.created_at, completed_at: x.completed_at }))
       }));
+    data.fieldops_companies = await record("supabase", "fieldops_companies",
+      "fieldops_companies?owner_user_id=eq." + encodeURIComponent(owner) + "&select=id,name,currency&order=created_at.asc&limit=50",
+      rows => rows.map((x:any)=>({id:x.id,name:clean(x.name,100),currency:clean(x.currency||"EGP",8)})));
+    const fieldopsIds = (Array.isArray(data.fieldops_companies) ? data.fieldops_companies : []).map((x:any)=>clean(x.id,40)).filter(Boolean);
+    if (fieldopsIds.length) {
+      const inFilter = "in.(" + fieldopsIds.join(",") + ")";
+      data.fieldops_payments = await record("supabase", "fieldops_posted_receipts",
+        "fieldops_payments?company_id=" + inFilter + "&status=eq.posted&select=company_id,amount,currency,payment_date,status&order=payment_date.desc&limit=100",
+        rows => rows.map((x:any)=>({company_id:x.company_id,amount:Number(x.amount)||0,currency:clean(x.currency||"EGP",8),payment_date:x.payment_date,status:x.status})));
+      data.fieldops_expenses = await record("supabase", "fieldops_approved_expenses",
+        "fieldops_expenses?company_id=" + inFilter + "&status=eq.approved&select=company_id,amount,currency,expense_date,status&order=expense_date.desc&limit=100",
+        rows => rows.map((x:any)=>({company_id:x.company_id,amount:Number(x.amount)||0,currency:clean(x.currency||"EGP",8),expense_date:x.expense_date,status:x.status})));
+      data.fieldops_subscription_payments = await record("supabase", "fieldops_verified_subscription_payments",
+        "fieldops_subscription_payments?company_id=" + inFilter + "&status=in.(paid,verified)&select=company_id,amount_egp,billing_cycle,status,paid_at&order=paid_at.desc&limit=100",
+        rows => rows.map((x:any)=>({company_id:x.company_id,amount_egp:Number(x.amount_egp)||0,billing_cycle:x.billing_cycle,status:x.status,paid_at:x.paid_at})));
+    } else {
+      data.fieldops_payments = [];
+      data.fieldops_expenses = [];
+      data.fieldops_subscription_payments = [];
+    }
+    data.paid_media_accounts = await record("supabase", "paid_media_accounts",
+      "zoz_tiktok_ads_connections?owner_id=eq." + encodeURIComponent(owner) + "&select=advertiser_name,account_status,currency,last_verified_at,last_error&order=last_verified_at.desc&limit=20",
+      rows => rows.map((x:any)=>({advertiser_name:clean(x.advertiser_name,100),account_status:x.account_status,currency:x.currency,last_verified_at:x.last_verified_at,last_error:clean(x.last_error,180)})));
+    data.paid_media_campaign_drafts = await record("supabase", "paid_media_campaign_drafts",
+      "zoz_tiktok_ads_campaign_drafts?owner_id=eq." + encodeURIComponent(owner) + "&select=campaign_name,promoted_offer,status,daily_budget_egp,created_at&order=created_at.desc&limit=20",
+      rows => rows.map((x:any)=>({campaign_name:clean(x.campaign_name,100),promoted_offer:clean(x.promoted_offer,140),status:x.status,daily_budget_egp:Number(x.daily_budget_egp)||0,created_at:x.created_at})));
+    data.product_leads = await record("supabase", "product_leads",
+      "zoz_product_leads?select=status,source,experience_level,consent,created_at&order=created_at.desc&limit=100",
+      rows => ({total_seen:rows.length,by_status:rows.reduce((acc:any,x:any)=>{const k=clean(x.status,40)||"unknown";acc[k]=(acc[k]||0)+1;return acc;},{}),consented:rows.filter((x:any)=>x.consent===true).length,recent:rows.slice(0,10).map((x:any)=>({status:x.status,source:clean(x.source,80),experience_level:clean(x.experience_level,50),consent:x.consent,created_at:x.created_at}))}));
     data.agent_runs = await record("zoz_company_runtime", "agent_runs",
       "zoz_pro_agent_runs?owner_id=eq." + encodeURIComponent(owner) + "&select=id,agent_id,task_id,status,started_at,finished_at,estimated_cost,result_summary,error_summary,metadata&order=created_at.desc&limit=18",
       rows => rows.slice(0, 12).map((x: any) => ({ id: x.id, task_id: x.task_id, status: x.status, started_at: x.started_at, finished_at: x.finished_at, cost: x.estimated_cost, summary: clean(x.result_summary, 220), error: clean(x.error_summary, 180), route: clean(x.metadata?.route, 80) })));
@@ -1049,7 +1251,7 @@ async function loadDepartmentToolContext(owner: string, agent: any, task: any) {
   }
 
   return {
-    runtime: "zoz-company-agent-v37",
+    runtime: "zoz-company-agent-v57", provider: null, model: null,
     agent_key: agentKey,
     task_id: task?.id || null,
     collected_at: new Date().toISOString(),
@@ -1192,6 +1394,53 @@ async function runProductionBridge(owner: string, scheduledToken: string) {
   }
 }
 
+
+async function runManagedAppCommands(owner: string) {
+ const summary={apps_checked:0,processed:0,succeeded:0,failed:0,skipped:0};
+ const apps=await rest("zoz_pro_managed_apps?owner_id=eq."+encodeURIComponent(owner)+"&control_enabled=eq.true&autonomy_mode=in.(guarded,routine_autonomy)&lifecycle_status=not.in.(suspended,retired)&select=id,app_key,adapter_key,autonomy_mode&limit=25").catch(()=>[]);
+ for(const app of Array.isArray(apps)?apps:[]){
+  if(app.adapter_key!=="fieldops-v1")continue;summary.apps_checked++;
+  const cmds=await rest("zoz_pro_managed_app_commands?owner_id=eq."+encodeURIComponent(owner)+"&app_id=eq."+encodeURIComponent(app.id)+"&status=eq.queued&scheduled_at=lte."+encodeURIComponent(new Date().toISOString())+"&select=id,capability_id,capability_key,payload,attempts,expires_at&order=priority.asc,created_at.asc&limit=4").catch(()=>[]);
+  for(const cmd of Array.isArray(cmds)?cmds:[]){
+   const now=new Date().toISOString();
+   if(cmd.expires_at&&new Date(cmd.expires_at).getTime()<=Date.now()){await rest("zoz_pro_managed_app_commands?id=eq."+cmd.id+"&status=eq.queued",{method:"PATCH",body:JSON.stringify({status:"expired",completed_at:now,updated_at:now})}).catch(()=>null);summary.skipped++;continue;}
+   const claimed=await rest("zoz_pro_managed_app_commands?id=eq."+cmd.id+"&owner_id=eq."+encodeURIComponent(owner)+"&status=eq.queued",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({status:"running",started_at:now,attempts:Number(cmd.attempts||0)+1,lease_expires_at:new Date(Date.now()+90000).toISOString(),updated_at:now})}).catch(()=>[]);
+   if(!Array.isArray(claimed)||claimed.length!==1){summary.skipped++;continue;}
+   let status="succeeded",result:any={},errorText="";
+   try{
+    const caps=await rest("zoz_pro_managed_app_capabilities?id=eq."+encodeURIComponent(cmd.capability_id)+"&app_id=eq."+encodeURIComponent(app.id)+"&owner_id=eq."+encodeURIComponent(owner)+"&enabled=eq.true&select=capability_key,risk_level,approval_required&limit=1");
+    const cap=Array.isArray(caps)?caps[0]:null;
+    if(!cap||cap.capability_key!==cmd.capability_key||!["read_only","internal_write"].includes(cap.risk_level)||cap.approval_required===true||(app.autonomy_mode==="guarded"&&cap.risk_level!=="read_only"))throw new Error("capability_not_eligible_for_autonomy");
+    if(cmd.capability_key==="app.health.read"){
+      const counts:Record<string,number>={};
+      for(const table of ["fieldops_companies","fieldops_work_orders"]){
+       const res=await fetch(URL+"/rest/v1/"+table+"?select=id",{headers:{apikey:SERVICE,authorization:"Bearer "+SERVICE,Prefer:"count=exact",Range:"0-0"}});
+       if(!res.ok)throw new Error("health_count_failed:"+table);
+       counts[table]=Number((res.headers.get("content-range")||"").split("/")[1])||0;
+      }
+      result={service_status:"reachable",database_status:"reachable",counts,scope:"aggregate_only",checked_at:now};
+    }else if(cmd.capability_key==="app.metrics.aggregate.read"||cmd.capability_key==="app.subscription.aggregate.read"){
+      const table=cmd.capability_key==="app.metrics.aggregate.read"?"fieldops_work_orders":"fieldops_company_subscriptions";
+      const select=cmd.capability_key==="app.metrics.aggregate.read"?"status":"plan_key,status";
+      const rows=await rest(table+"?select="+select+"&limit=10000");
+      const groups:Record<string,number>={};
+      for(const row of Array.isArray(rows)?rows:[]){const k=cmd.capability_key==="app.metrics.aggregate.read"?clean(row.status||"unknown",40):clean(row.plan_key||"unknown",40)+"/"+clean(row.status||"unknown",40);groups[k]=(groups[k]||0)+1;}
+      result={aggregate_counts:groups,scope:"aggregate_only",personal_data_returned:false,checked_at:now};
+    }else if(cmd.capability_key==="app.release.read"){
+      result={adapter:"fieldops-v1",status:"registered",metadata_only:true,checked_at:now};
+    }else if(cmd.capability_key==="app.support.issue.create"){
+      const title=clean(cmd.payload?.title,140);if(title.length<4)throw new Error("support_issue_title_required");
+      result={recorded:true,title,details:clean(cmd.payload?.details,1000),recorded_at:now};
+    }else throw new Error("unsupported_capability");
+   }catch(e){status="failed";errorText=clean(e instanceof Error?e.message:e,260);}
+   await rest("zoz_pro_managed_app_commands?id=eq."+cmd.id+"&owner_id=eq."+encodeURIComponent(owner),{method:"PATCH",body:JSON.stringify({status,result,error_code:errorText||null,error_message:errorText||null,completed_at:new Date().toISOString(),lease_expires_at:null,lease_token_hash:null,updated_at:new Date().toISOString()})});
+   await rest("zoz_pro_managed_app_audit",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({owner_id:owner,app_id:app.id,command_id:cmd.id,actor_type:"agent",actor_ref:"zoz-company-agent",event_type:"command."+status,status,details:{capability_key:cmd.capability_key,error:errorText||null,personal_data_returned:false}})}).catch(()=>null);
+   summary.processed++;if(status==="succeeded")summary.succeeded++;else summary.failed++;
+  }
+ }
+ return summary;
+}
+
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (req.method !== "POST") return reply({ ok: false, error: "POST required" }, 405);
@@ -1231,7 +1480,7 @@ Deno.serve(async (req: Request) => {
     if (scheduled && action !== "run_next") return reply({ ok: false, error: "Scheduled access is limited to safe queued-task execution." }, 403);
 
     if (action === "status") {
-      const [departments, agents, tools, connections, access, tasks, runs, models, channels, socialChannels, books, productionCycles, devices, companyMemory] = await Promise.all([
+      const [departments, agents, tools, connections, access, tasks, runs, models, channels, socialChannels, books, productionCycles, devices, companyMemory, fieldopsCompanies, bookSalesSnapshots, adConnections, adDrafts, productLeads] = await Promise.all([
         rest("zoz_pro_company_departments?select=id,department_key,name_ar,name_en,mission,status,priority&order=priority.asc"),
         rest("zoz_pro_company_agents?select=id,agent_key,name_ar,role_title,mission,status,autonomy_level,runtime_type,runtime_ref,department_id,budget_monthly,currency&order=created_at.asc"),
         rest("zoz_pro_tool_catalog?is_visible=eq.true&select=id,tool_key,name,provider,category,description,capabilities,pricing_model,access_mode,install_required,api_key_required,integration_status,setup_url,notes,is_visible&order=category.asc,name.asc"),
@@ -1247,7 +1496,12 @@ Deno.serve(async (req: Request) => {
         rest("zoz_pro_device_registry?owner_id=eq." + owner + "&select=device_name,device_status,app_version,last_heartbeat_at,capabilities&order=last_heartbeat_at.desc.nullslast&limit=10"),
         rest("zoz_pro_agent_memory?owner_id=eq." + encodeURIComponent(owner) +
           "&memory_key=in.(company_operating_assistant,project_zoz_operating_assistant)&status=eq.active" +
-          "&select=memory_key,title,project,content,updated_at,notion_sync_status&order=updated_at.desc&limit=2")
+          "&select=memory_key,title,project,content,updated_at,notion_sync_status&order=updated_at.desc&limit=2"),
+        rest("fieldops_companies?owner_user_id=eq." + encodeURIComponent(owner) + "&select=id,name,currency"),
+        rest("zoz_pro_book_snapshots?owner_id=eq." + encodeURIComponent(owner) + "&select=units_sold,orders_count,pages_read,royalties_amount,royalties_currency,observed_at,source&order=observed_at.desc&limit=100"),
+        rest("zoz_tiktok_ads_connections?owner_id=eq." + encodeURIComponent(owner) + "&select=account_status,last_verified_at,last_synced_at,last_error"),
+        rest("zoz_tiktok_ads_campaign_drafts?owner_id=eq." + encodeURIComponent(owner) + "&select=status,created_at"),
+        rest("zoz_product_leads?select=id,status,created_at&order=created_at.desc&limit=100")
       ]);
       const connectionMap = new Map((Array.isArray(connections) ? connections : []).map((x:any) => [x.tool_id, x]));
       const accessRows = Array.isArray(access) ? access : [];
@@ -1266,6 +1520,26 @@ Deno.serve(async (req: Request) => {
       const latestCycle = Array.isArray(productionCycles) ? productionCycles[0] || null : null;
       const cycleDetails = latestCycle?.details && typeof latestCycle.details === "object" ? latestCycle.details : {};
       const deviceRows = Array.isArray(devices) ? devices : [];
+      const fieldopsCompanyRows = Array.isArray(fieldopsCompanies) ? fieldopsCompanies : [];
+      const fieldopsIds = fieldopsCompanyRows.map((x:any) => clean(x.id, 40)).filter(Boolean);
+      const [fieldopsPayments, fieldopsExpenses, fieldopsSubscriptionPayments] = fieldopsIds.length ? await Promise.all([
+        rest("fieldops_payments?company_id=in.(" + fieldopsIds.join(",") + ")&select=amount,currency,status"),
+        rest("fieldops_expenses?company_id=in.(" + fieldopsIds.join(",") + ")&select=amount,currency,status"),
+        rest("fieldops_subscription_payments?company_id=in.(" + fieldopsIds.join(",") + ")&select=amount_egp,status")
+      ]) : [[], [], []];
+      const sumCurrency = (rows:any[], status:string) => {
+        const totals:Record<string,number> = {};
+        for (const row of (Array.isArray(rows) ? rows : [])) {
+          if (status && row.status !== status) continue;
+          const currency = clean(row.currency || "EGP", 8);
+          totals[currency] = (totals[currency] || 0) + (Number(row.amount) || 0);
+        }
+        return totals;
+      };
+      const bookSalesRows = Array.isArray(bookSalesSnapshots) ? bookSalesSnapshots : [];
+      const adConnectionRows = Array.isArray(adConnections) ? adConnections : [];
+      const adDraftRows = Array.isArray(adDrafts) ? adDrafts : [];
+      const productLeadRows = Array.isArray(productLeads) ? productLeads : [];
       const operations = {
         channels: { active: channelRows.length, connected: channelRows.filter((x:any) => x.connection_status === "connected").length, rows: channelRows.map((x:any) => ({ channel_id: x.channel_id, name: x.display_name, niche: x.niche, connection_status: x.connection_status, last_synced_at: x.last_synced_at })) },
         tiktok: { registered: tiktokRows.length, connected: tiktokRows.filter((x:any) => x.connection_status === "connected").length, slots: tiktokRows.map((x:any) => ({ slot_key: x.slot_key, status: x.connection_status })) },
@@ -1280,7 +1554,26 @@ Deno.serve(async (req: Request) => {
           books: cycleDetails.book_monitoring ?? null,
           notion_memory_synced: cycleDetails.durable_memory?.notion_sync_status === "synced"
         } : null,
-        limits: { direct_kdp_connection: false, unattended_flow_generation: false, public_publication_requires_owner_approval: true }
+        revenue: {
+          fieldops: {
+            companies: fieldopsCompanyRows.length,
+            service_receipts_posted_by_currency: sumCurrency(Array.isArray(fieldopsPayments) ? fieldopsPayments : [], "posted"),
+            expenses_approved_by_currency: sumCurrency(Array.isArray(fieldopsExpenses) ? fieldopsExpenses : [], "approved"),
+            subscription_receipts_verified_egp: (Array.isArray(fieldopsSubscriptionPayments) ? fieldopsSubscriptionPayments : []).filter((x:any) => ["paid","verified"].includes(String(x.status))).reduce((n:number,x:any) => n + (Number(x.amount_egp)||0),0),
+            subscription_payment_requests: Array.isArray(fieldopsSubscriptionPayments) ? fieldopsSubscriptionPayments.length : 0
+          },
+          publishing: {
+            books_tracked: bookRows.length,
+            report_snapshots: bookSalesRows.length,
+            units_reported: bookSalesRows.reduce((n:number,x:any)=>n+(Number(x.units_sold)||0),0),
+            orders_reported: bookSalesRows.reduce((n:number,x:any)=>n+(Number(x.orders_count)||0),0),
+            pages_read_reported: bookSalesRows.reduce((n:number,x:any)=>n+(Number(x.pages_read)||0),0),
+            royalties_reported_by_currency: bookSalesRows.reduce((acc:Record<string,number>,x:any)=>{if(x.royalties_amount!==null&&x.royalties_amount!==undefined){const k=clean(x.royalties_currency||"USD",8);acc[k]=(acc[k]||0)+Number(x.royalties_amount||0);}return acc;},{})
+          },
+          paid_media: { advertiser_accounts_connected: adConnectionRows.length, campaign_drafts: adDraftRows.length, campaigns_published: 0 },
+          product_leads: { records_seen: productLeadRows.length, note: "Lead count only; no customer contact or paid conversion inferred." }
+        },
+        limits: { direct_kdp_connection: false, unattended_flow_generation: false, public_publication_requires_owner_approval: true, spending_without_owner_approval: false }
       };
       return reply({ ok: true, departments, agents: agentsWithAccess, tools: toolsWithConnections, tasks, runs, models, operations,
         memory: Array.isArray(companyMemory) ? companyMemory.map((row:any) => ({
@@ -1305,8 +1598,8 @@ Deno.serve(async (req: Request) => {
         body: JSON.stringify({
           owner_id: owner, department_id: depts[0].id, title, objective: description,
           priority, status: "queued",
-          input: { ...(body?.input_payload && typeof body.input_payload === "object" ? body.input_payload : {}), task_type: clean(body?.task_type || "general", 60) },
-          approval_required: true
+          input: { ...(body?.input_payload && typeof body.input_payload === "object" ? body.input_payload : {}), task_type: clean(body?.task_type || "general", 60), owner_authorized_internal_work: true, external_actions_authorized: false },
+          approval_required: false
         })
       });
       return reply({ ok: true, task: Array.isArray(created) ? created[0] : created });
@@ -1336,8 +1629,19 @@ Deno.serve(async (req: Request) => {
     }
 
     if (action === "run_next") {
+      const staleCutoff=new Date(Date.now()-20*60*1000).toISOString();
+      const staleTasks=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running&updated_at=lt."+encodeURIComponent(staleCutoff)+"&select=id,input&order=updated_at.asc&limit=5");
+      let recoveredStale=0;
+      for(const stale of (Array.isArray(staleTasks)?staleTasks:[])){
+        const staleInput=stale.input&&typeof stale.input==="object"?stale.input:{},retries=Number(staleInput._system_retry_recovery_count||0);if(retries>=2)continue;
+        await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&task_id=eq."+encodeURIComponent(stale.id)+"&status=eq.running",{method:"PATCH",body:JSON.stringify({status:"failed",finished_at:new Date().toISOString(),error_summary:"stale_execution_recovered_after_20_minutes"})});
+        const recovered=await rest("zoz_pro_company_tasks?id=eq."+encodeURIComponent(stale.id)+"&owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({status:"queued",started_at:null,completed_at:null,error_message:null,result:null,input:{...staleInput,_system_retry_recovery_count:retries+1},updated_at:new Date().toISOString()})});
+        if(Array.isArray(recovered)&&recovered.length===1)recoveredStale++;
+      }
+      const managedAppWorker = await runManagedAppCommands(owner);
+      if (managedAppWorker.processed > 0) return reply({ok:true,ran:true,operation:"managed_app_control_worker",managed_app_worker:managedAppWorker,company_task_queue_deferred_to_next_cycle:true,recovered_stale_tasks:recoveredStale});
       const handoffDispatch = await seedAcceptedCompanyHandoffs(owner, true);
-      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + owner + "&status=eq.queued&department_id=not.is.null&select=*&order=priority.asc,created_at.asc&limit=1"); // department_id=not.is.null: a queued task without a department made the next query use department_id=eq.null (HTTP 400) every minute and blocked the queue
+      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) + "&status=eq.queued&department_id=not.is.null&select=*&order=priority.asc,created_at.asc&limit=1"); // department_id=not.is.null: a queued task without a department made the next query use department_id=eq.null (HTTP 400) every minute and blocked the queue
       if (!Array.isArray(queued) || !queued.length) {
         const reviewResponse = await reviewNextPendingTask(owner);
         const reviewData = await reviewResponse.clone().json().catch(() => ({}));
@@ -1345,14 +1649,14 @@ Deno.serve(async (req: Request) => {
         return await runProductionBridge(owner, scheduledToken);
       }
       const task = queued[0];
-      const agents = await rest("zoz_pro_company_agents?department_id=eq." + task.department_id + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&order=created_at.asc&limit=2");
+      // Route to an explicitly assigned active agent first; fall back to the single active department agent.
+      const agents = await rest(task.assigned_agent_id
+        ? "zoz_pro_company_agents?id=eq." + encodeURIComponent(task.assigned_agent_id) + "&department_id=eq." + encodeURIComponent(task.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&limit=1"
+        : "zoz_pro_company_agents?department_id=eq." + encodeURIComponent(task.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&order=created_at.asc&limit=2");
       const agent = Array.isArray(agents) && agents.length === 1 ? agents[0] : null;
-      if (!agent) return reply({ ok: false, ran: false, error: "No active agent configured for this department", task_id: task.id }, 409);
-      const allowedTools = await rest("zoz_pro_agent_tool_access?agent_id=eq." + agent.id + "&enabled=eq.true&select=tool_id,access_level");
-      const geminiTool = await rest("zoz_pro_tool_catalog?tool_key=eq.gemini&select=id&limit=1");
-      if (!Array.isArray(geminiTool) || !geminiTool[0] || !Array.isArray(allowedTools) || !allowedTools.some((x:any) => x.tool_id === geminiTool[0].id)) {
-        return reply({ ok: false, ran: false, error: "The selected agent is not authorized to use Gemini.", task_id: task.id }, 403);
-      }
+      if (!agent) return reply({ ok: false, ran: false, error: "No active agent configured for this department or assigned agent does not belong to it", task_id: task.id }, 409);
+      // Provider availability is handled by a zero-cost fallback; no Gemini permission gate.
+      const geminiTool: any[] = [];
 
       const claimRows = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.queued", {
         method: "PATCH",
@@ -1363,7 +1667,7 @@ Deno.serve(async (req: Request) => {
         return reply({ ok: false, ran: false, error: "Task was already claimed by another worker; retry safely." }, 409);
       }
 
-      let executorContext: any = { runtime: "zoz-company-agent-v37", agent_key: agent.agent_key, available_tools: [], unavailable_tools: [], evidence: [], data: {}, safety: { external_actions_performed: false } };
+      let executorContext: any = { runtime: "zoz-company-agent-v44", agent_key: agent.agent_key, available_tools: [], unavailable_tools: [], evidence: [], data: {}, safety: { external_actions_performed: false } };
       try {
         executorContext = await loadDepartmentToolContext(owner, agent, task);
       } catch (toolError) {
@@ -1420,6 +1724,11 @@ Deno.serve(async (req: Request) => {
         publishing_manager: "Act as publishing house manager. Prepare book concepts, manuscripts, KDP metadata, quality checks and launch plans. Use supplied research/product outputs when relevant. Do not upload, price-change or publish books without owner approval.",
         services_manager: "Act as digital services manager. Define customer-facing service packages, scope, deliverables, SOPs, acceptance criteria and support processes. Align service offers with product and software capabilities. Do not contact customers or promise delivery without approval.",
         software_engineer: "Act as software studio lead. Produce architecture, implementation plans, code changes, tests, security reviews and deployment checklists. Align the roadmap with company priorities and the actual verified stack. Do not claim a deployment unless a deployment tool confirms it.",
+        app_factory_product_designer: "Act as product and UI designer inside the existing app factory. Produce an implementation-ready design manifest from the approved MEHWAR design: RTL layout, tokens, typography, reusable components, route/screen mapping, responsive behavior, accessibility, loading/empty/error/success states, and exact action contracts for each interactive control. Do not create a parallel system or replace the approved design. Output concrete structured artifacts and hand off to UI engineering; mark unsupported behaviors as unresolved, never invent them.",
+        app_factory_ui_engineer: "Act as UI engineer in the existing app factory. Implement actual source components and pages from the approved design manifest. Every button, form, filter, navigation, upload/download, invite and ticket action must call a real handler and permitted API/data operation, validate inputs, show loading/success/error, and have a test id plus passing interaction test. No alert-only, console-only, href=#, dummy success or placeholder buttons. Preserve source structure and report exact files, diff/commit and tests; if write adapter is unavailable, mark implementation blocked, not completed.",
+        app_factory_backend_engineer: "Act as backend/data engineer inside the same product factory. Integrate MEHWAR with its existing Supabase project, Auth, tenant membership, role permissions, RLS, storage, and real service/request/task/deliverable/subscription/notification/support/company records. Review existing schema before changes; use migrations only when required. Test cross-tenant isolation, role authorization, signed private file access, and that service_role is never in client code. Never seed fake customer data or report a schema/API change without read-back evidence.",
+        app_factory_build_engineer: "Act as QA/build/release engineer in the existing factory. Require implementation evidence before building. Run lint, typecheck, unit/integration/e2e, accessibility, security/RLS tests, Web/PWA build and Android APK build. Record commit SHA, workflow run, logs, artifact path/URL, size/checksum and device smoke evidence. Distinguish build success from owner-approved release; never claim a missing artifact or test ran.",
+        app_factory_engineer: "Act as the lead of the EXISTING ZOZ application factory, not a parallel platform. Each app/product (including MEHWAR) is a single product pipeline in the existing factory. Orchestrate design, UI engineering, backend/data, QA/build/release workstreams. A screen is not complete because it is specified, rendered, or has buttons: every interactive control must have a real action contract and implementation, server/data operation, authorization, loading/success/error state, test id and passing test evidence. Preserve the approved professional design; never simplify it without explicit approval. Require source files and reviewed commits in a dedicated private repository; forbid the public zoz-pro-ai repo and other products' repositories. Require implementation, integration tests, RLS/tenant isolation, build artifacts and device smoke evidence. Delegate concrete implementation packages to factory specialist agents and operations QA. If the writer/repository/build adapter is unavailable, mark that precise stage blocked; never present a plan as code or a queue record as execution. Do not claim code committed, APK built, deployed, installed, customer contacted, or revenue earned without direct evidence. No paid service or public release without owner approval.",
         sales_agent: "Act as sales and marketing lead. Build ethical acquisition funnels, lead qualification, offers, landing copy, campaigns and measurable conversion experiments. Use the product/service and research outputs; clearly label untested conversion assumptions. Do not send messages or run paid ads.",
         paid_media_director: "Lead BeyondMedia paid-media revenue operations as a separate business unit from organic content. Delegate account intake, campaign preparation, analytics and compliance to the named specialist agents. Use only explicitly authorized advertiser accounts. Run research, reporting, creative briefs, paused campaign drafts, internal QA and work queues autonomously. Never spend money, activate or publish a campaign, accept contracts, alter payment methods/budgets, grant partner access or change account ownership. Each client owns their own ad account and payment method. Treat TikTok Marketing API as unavailable until its OAuth connection is verified; never substitute organic TikTok Display API.",
         tiktok_ads_operator: "Operate TikTok Ads only through the official TikTok Marketing API server adapter for advertiser accounts explicitly authorized to BeyondMedia. Read account and campaign state; prepare campaign drafts with operation_status DISABLE and no budget/spend fields. Never activate, publish, pay, change budget/payment, accept terms or change permissions. If Marketing API is not connected, prepare an implementation-ready draft plan and mark the account blocked; do not claim external changes.",
@@ -1433,9 +1742,12 @@ Deno.serve(async (req: Request) => {
         "You are " + agent.name_ar + ", a specialized autonomous department agent inside ZOZ Pro.",
         "Your role: " + agent.role_title + ". Department mission: " + agent.mission,
         "SPECIALIZED OPERATING RULES: " + roleBrief,
+        task.input?.app_key === "mehwar-saas" && task.input?.service_code === "publishing"
+          ? "MEHWAR BOOK CONTRACT: Write the complete Arabic book itself, not a report, outline, production plan or checklist. Follow input.document_generation.customer_inputs exactly. Target 2,200–3,000 words, six substantive chapters, contents, introduction, developed prose, original examples and conclusion. Return the full manuscript in deliverable_markdown. Never claim DOCX/EPUB exist; MEHWAR converts and verifies them."
+          : "No book-specific output contract applies.",
         "TEAM COORDINATION CONTRACT: use the supplied shared department outputs as the company's working memory. They are drafts until owner acceptance. Reuse strong work, resolve conflicts explicitly, do not silently overwrite another department's decision, and state exactly what your department hands to the next departments.",
         "Do not stop to ask the owner for routine decisions. Make the safest reasonable assumption, label it, and continue with a complete useful deliverable.",
-        "Do not claim external actions, live browsing, purchases, deployments, publication, customer contact, file creation or revenue unless a connected tool actually performed and verified it. Gemini is the reasoning model; use the ACTUAL SERVER TOOL OUTPUTS below as evidence, and never claim a ChatGPT-only connector was callable by this unattended worker.",
+        "Do not claim external actions, live browsing, purchases, deployments, publication, customer contact, file creation or revenue unless a connected tool actually performed and verified it. The configured reasoning provider (when available) is for analysis only; use the ACTUAL SERVER TOOL OUTPUTS below as evidence, and never claim a ChatGPT-only connector was callable by this unattended worker.",
         "requires_owner_approval must be false for completed internal analysis, planning, drafts and reversible database work. Set it true only when a consequential external action (public publishing, customer contact, purchase, payment, account/permission change or destructive action) is actually being requested. External actions remain blocked in this worker even when requested.",
         "An internal handoff may be proposed for another department after your own task is complete. Do not ask the owner to approve ordinary internal work; the independent QA reviewer is the gate for internal completion.",
         "ACTUAL SERVER TOOL OUTPUTS (these are live Supabase-backed adapter reads, with an audit record for each): " + JSON.stringify(executorContext),
@@ -1444,7 +1756,7 @@ Deno.serve(async (req: Request) => {
         "No paid services and no Make dependency. External integrations are not implicitly callable from this worker.",
         "All public, financial, account, destructive and customer-facing actions require explicit owner approval. Do all reversible analysis, planning, calculations, drafting and internal QA autonomously.",
         "Self-check the deliverable for completeness, internal consistency, evidence versus assumptions, feasibility without recurring cost, and measurable acceptance criteria.",
-        "Return JSON with keys: summary, deliverable_markdown, evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data.",
+        "Return JSON with keys: summary, customer_result (a complete customer-safe direct answer in Arabic, 250+ characters; do not include internal diagnostics or say a task was completed unless evidence proves it), deliverable_markdown (complete useful deliverable, 500+ characters for substantive service requests), evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data. For MEHWAR customer tasks, finish a customer-usable text answer autonomously when no external/file production is required; if an actual external action, video/content production, or paid file delivery is required, set requires_owner_approval=true and explain the next step in customer_result.",
         "Task title: " + task.title,
         "Task description: " + task.objective,
         "Task input: " + JSON.stringify(task.input || {}),
@@ -1460,10 +1772,10 @@ Deno.serve(async (req: Request) => {
           method: "POST", headers: { Prefer: "return=representation" },
           body: JSON.stringify({
             owner_id: owner, agent_id: agent.id, task_id: task.id,
-            model_provider: "google", model_name: "gemini-3.5-flash-lite",
+            model_provider: "multi_provider", model_name: "cohere-command-r7b_then_gemini-flash",
             status: "running", started_at: new Date().toISOString(), estimated_cost: 0,
             metadata: {
-              route: "direct_gemini", make_required: false,
+              route: "provider_fallback_chain", make_required: false,
               trigger: scheduled ? "scheduled_worker" : "owner_dashboard",
               collaboration_mode: "shared_department_memory",
               shared_task_ids: sharedContext.map((x:any) => x.task_id)
@@ -1480,7 +1792,19 @@ Deno.serve(async (req: Request) => {
 
         // Execute the allow-listed internal action only after the agent has produced a valid deliverable.
         departmentExecution = await executeCompanyDepartmentAction(owner, agent, task, executorContext, req, scheduledToken);
-        output.execution_trace = { department_action: departmentExecution };
+        output.requires_owner_approval = task.approval_required === false &&
+          task.input?.external_actions_authorized !== true &&
+          !task.input?.execution &&
+          task.input?.requires_artifact_file !== true ? false : output.requires_owner_approval;
+        output.execution_trace = {
+          runtime: "zoz-company-agent-v62",
+          server_tool_evidence: executorContext.evidence || [],
+          available_tools: executorContext.available_tools || [],
+          unavailable_tools: executorContext.unavailable_tools || [],
+          tool_context_error: executorContext.error || null,
+          department_action: departmentExecution,
+          external_actions_performed: false
+        };
 
         const mainFinished = new Date().toISOString();
         // Persist the primary work before the peer review, so a reviewer timeout cannot lose the deliverable.
@@ -1494,7 +1818,8 @@ Deno.serve(async (req: Request) => {
             status: "succeeded", finished_at: mainFinished, estimated_cost: 0,
             result_summary: clean(output.summary || "Draft deliverable prepared", 1200),
             metadata: {
-              route: "direct_gemini", requires_owner_review: true,
+              route: "provider_fallback_chain", provider_used: output?._provider || "deterministic_fallback",
+              model_used: output?._model || null, requires_owner_review: true,
               collaboration_mode: "shared_department_memory",
               shared_task_ids: sharedContext.map((x:any) => x.task_id)
             }
@@ -1512,20 +1837,15 @@ Deno.serve(async (req: Request) => {
           );
           const reviewer = Array.isArray(reviewerRows) ? reviewerRows[0] : null;
           if (reviewer) {
-            const reviewerAccess = await rest(
-              "zoz_pro_agent_tool_access?agent_id=eq." + reviewer.id +
-              "&enabled=eq.true&select=tool_id,access_level"
-            );
-            const canReview = Array.isArray(geminiTool) && geminiTool[0] &&
-              Array.isArray(reviewerAccess) && reviewerAccess.some((x:any) => x.tool_id === geminiTool[0].id);
+            const canReview = true;
             if (canReview) {
               const reviewRows = await rest("zoz_pro_agent_runs", {
                 method: "POST", headers: { Prefer: "return=representation" },
                 body: JSON.stringify({
                   owner_id: owner, agent_id: reviewer.id, task_id: task.id,
-                  model_provider: "google", model_name: "gemini-3.5-flash-lite",
+                  model_provider: "internal_rules", model_name: "independent-evidence-v1",
                   status: "running", started_at: new Date().toISOString(), estimated_cost: 0,
-                  metadata: { route: "direct_gemini_peer_review", review_of_run_id: run.id, reviewer_agent: reviewerKey }
+                  metadata: { route: "independent_evidence_review_v1", review_of_run_id: run.id, reviewer_agent: reviewerKey }
                 })
               });
               reviewRun = Array.isArray(reviewRows) ? reviewRows[0] : reviewRows;
@@ -1539,17 +1859,14 @@ Deno.serve(async (req: Request) => {
                 "Draft deliverable: " + JSON.stringify(output),
                 "Relevant earlier team drafts: " + JSON.stringify(sharedContext.slice(-5))
               ].join("\n\n");
-              const review = await runGemini(reviewPrompt);
-              const verdict = review?.verdict === "pass" ? "passed" : "revision_needed";
+              const review = evaluateTaskEvidence({ ...task, result: output });
+              const verdict = review.verdict === "pass" ? "passed" : "revision_needed";
               qualityReview = {
-                status: verdict,
-                reviewer_agent: reviewerKey,
-                score: Math.max(0, Math.min(100, Number(review?.score) || 0)),
-                strengths: Array.isArray(review?.strengths) ? review.strengths.slice(0, 5).map((x:any) => clean(x, 300)) : [],
-                issues: Array.isArray(review?.issues) ? review.issues.slice(0, 8).map((x:any) => clean(x, 350)) : [],
-                required_fixes: Array.isArray(review?.required_fixes) ? review.required_fixes.slice(0, 8).map((x:any) => clean(x, 350)) : [],
-                missing_dependencies: Array.isArray(review?.missing_dependencies) ? review.missing_dependencies.slice(0, 6).map((x:any) => clean(x, 250)) : [],
-                owner_attention: Array.isArray(review?.owner_attention) ? review.owner_attention.slice(0, 6).map((x:any) => clean(x, 250)) : []
+                status: verdict, reviewer_agent: reviewerKey,
+                reviewer_method: "deterministic_independent_evidence_rules_v1",
+                score: review.score, strengths: review.strengths, issues: review.issues,
+                required_fixes: review.required_fixes, missing_dependencies: review.missing_dependencies,
+                owner_attention: review.owner_attention
               };
               const reviewFinished = new Date().toISOString();
               await rest("zoz_pro_agent_runs?id=eq." + reviewRun.id + "&owner_id=eq." + owner, {
@@ -1557,7 +1874,7 @@ Deno.serve(async (req: Request) => {
                 body: JSON.stringify({
                   status: "succeeded", finished_at: reviewFinished, estimated_cost: 0,
                   result_summary: "مراجعة جودة مستقلة: " + verdict + " · " + qualityReview.score + "/100",
-                  metadata: { route: "direct_gemini_peer_review", review_of_run_id: run.id, reviewer_agent: reviewerKey, verdict }
+                  metadata: { route: "independent_evidence_review_v1", review_of_run_id: run.id, reviewer_agent: reviewerKey, verdict }
                 })
               });
             } else {
@@ -1575,19 +1892,13 @@ Deno.serve(async (req: Request) => {
               body: JSON.stringify({
                 status: "failed", finished_at: new Date().toISOString(),
                 error_summary: qualityReview.note,
-                metadata: { route: "direct_gemini_peer_review", review_of_run_id: run.id, reviewer_agent: reviewerKey }
+                metadata: { route: "independent_evidence_review_v1", review_of_run_id: run.id, reviewer_agent: reviewerKey }
               })
             }).catch(() => null);
           }
         }
 
-        output.execution_trace = {
-          runtime: "zoz-company-agent-v37",
-          server_tool_evidence: executorContext.evidence || [],
-          available_tools: executorContext.available_tools || [],
-          unavailable_tools: executorContext.unavailable_tools || [],
-          external_actions_performed: false
-        };
+        output.execution_trace.quality_reviewed_at = new Date().toISOString();
         // The owner-configured task approval flag is authoritative; model prose cannot block safe internal tasks or authorize external actions.
         const ownerRequired = task.approval_required !== false ||
           Boolean(task.input && typeof task.input === "object" && task.input.external_actions_authorized === true);
