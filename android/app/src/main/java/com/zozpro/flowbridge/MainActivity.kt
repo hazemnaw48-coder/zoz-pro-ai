@@ -278,6 +278,9 @@ private fun AppScopeControlScreen(voiceoverDeepLinkRequest: Int = 0, resumeRevis
             Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("ZOZ App Control", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
                 Text("جهاز تنفيذ وكيل ZOZ داخل تطبيقات القنوات", style = MaterialTheme.typography.titleMedium)
+                OutlinedButton(onClick = {
+                    context.startActivity(Intent(context, com.zozpro.flowbridge.companion.CompanionActivity::class.java))
+                }, modifier = Modifier.fillMaxWidth()) { Text("ZOZ WhatsApp Companion (اقتراحات الرد، بدون إرسال)") }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text(if (paired) "الجهاز مرتبط بوكيل ZOZ Pro" else "الجهاز غير مرتبط", fontWeight = FontWeight.Bold)
