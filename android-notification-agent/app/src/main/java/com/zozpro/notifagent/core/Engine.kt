@@ -41,7 +41,7 @@ class Engine(
         val entry = LogEntry(
             id = id, app = first.app, conversationKey = first.conversationKey, conversation = first.conversation,
             isGroup = first.isGroup, messages = all, category = cat, priority = prio, lang = lang,
-            summary = Drafts.summary(who, all, lang), replyDraft = Drafts.reply(cat, lang),
+            summary = Drafts.summary(who, all, lang), replyDraft = Drafts.compose(cat, lang, if (first.isGroup) null else who, cfg.templates),
             taskDraft = Drafts.task(cat, who, lang), status = Status.DRAFT,
             createdMs = target?.createdMs ?: nowMs, updatedMs = nowMs
         )
