@@ -182,7 +182,7 @@ class AcceptanceTest {
         val store = InMemoryLogStore()
         val eng = Engine(store, { on().copy(retentionDays = 1) })
         eng.process(dm("old message", key = "a"), T0)
-        eng.process(dm("new message", who = "Zed", key = "b", t = T0 + 3 * 86_400_000L), T0 + 3 * 86_400_000L)
+        eng.process(dm("see you tomorrow at the shop", who = "Zed", key = "b", t = T0 + 3 * 86_400_000L), T0 + 3 * 86_400_000L)
         assertEquals(listOf("Zed"), store.all().map { it.conversation })
     }
 
