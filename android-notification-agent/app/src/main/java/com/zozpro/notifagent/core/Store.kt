@@ -132,7 +132,9 @@ class SettingsStore(private val file: File) {
             captureEnabled = kv["capture"] == "1",
             mode = kv["mode"]?.let { m -> CaptureMode.values().firstOrNull { it.name == m } } ?: CaptureMode.BOTH,
             excluded = (kv["excluded"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet(),
-            retentionDays = kv["retention"]?.toIntOrNull()?.coerceIn(1, 90) ?: 7
+            retentionDays = kv["retention"]?.toIntOrNull()?.coerceIn(1, 90) ?: 7,
+            replyEnabled = kv["reply"] == "1",
+            replyWhitelist = (kv["replyList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet()
         )
     }
 
@@ -142,7 +144,9 @@ class SettingsStore(private val file: File) {
             "capture=" + if (c.captureEnabled) "1" else "0",
             "mode=" + c.mode.name,
             "excluded=" + c.excluded.joinToString("\u001F") { Codec.esc(it) },
-            "retention=" + c.retentionDays
+            "retention=" + c.retentionDays,
+            "reply=" + if (c.replyEnabled) "1" else "0",
+            "replyList=" + c.replyWhitelist.joinToString("\u001F") { Codec.esc(it) }
         ).joinToString("\n")
         file.writeText(text, Charsets.UTF_8)
     }

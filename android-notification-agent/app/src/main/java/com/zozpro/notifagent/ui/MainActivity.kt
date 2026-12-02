@@ -41,6 +41,8 @@ import com.zozpro.notifagent.core.ApprovalGate
 import com.zozpro.notifagent.core.CaptureMode
 import com.zozpro.notifagent.core.Lang
 import com.zozpro.notifagent.core.LogEntry
+import com.zozpro.notifagent.core.ReplyResult
+import com.zozpro.notifagent.ReplyDispatcher
 import com.zozpro.notifagent.core.Status
 
 class MainActivity : ComponentActivity() {
@@ -58,8 +60,10 @@ class MainActivity : ComponentActivity() {
         var cfg by remember { mutableStateOf(rt.settings.load()) }
         var entries by remember { mutableStateOf(rt.log.all()) }
         var access by remember { mutableStateOf(accessGranted()) }
+        var attempts by remember { mutableStateOf(rt.attempts.all()) }
         var open by remember { mutableStateOf<LogEntry?>(null) }
-        fun refresh() { cfg = rt.settings.load(); entries = rt.log.all(); access = accessGranted() }
+        var lastResult by remember { mutableStateOf<String?>(null) }
+        fun refresh() { cfg = rt.settings.load(); entries = rt.log.all(); access = accessGranted(); attempts = rt.attempts.all() }
 
         Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
             TabRow(selectedTabIndex = tab) {
@@ -68,12 +72,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
             when (tab) {
-                0 -> Home(cfg, access, entries.size, onToggle = { rt.setCapture(it); refresh() }, onAccess = {
+                0 -> Home(cfg, access, entries.size, attempts.takeLast(5).reversed().joinToString("\n") { it.conversation + " " + it.result.name }, onToggle = { rt.setCapture(it); refresh() }, onAccess = {
                     startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                 }, onRefresh = { refresh() })
                 1 -> LogScreen(entries, open, onOpen = { open = it }, onClose = { open = null; refresh() },
                     onApprove = { e -> rt.log.put(ApprovalGate.approve(e, System.currentTimeMillis())); open = rt.log.all().firstOrNull { it.id == e.id }; refresh() },
                     onReject = { e -> rt.log.put(ApprovalGate.reject(e, System.currentTimeMillis())); open = rt.log.all().firstOrNull { it.id == e.id }; refresh() },
+                    cfg = cfg, lastResult = lastResult,
+                    onSend = { e ->
+                        val r = rt.replyGate.send(e, rt.settings.load(), System.currentTimeMillis(), ReplyDispatcher.sender(applicationContext))
+                        lastResult = r.name; refresh()
+                    },
                     onCopy = { text ->
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                         cm.setPrimaryClip(ClipData.newPlainText("reply", text))
@@ -84,7 +93,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun Home(cfg: AgentConfig, access: Boolean, count: Int, onToggle: (Boolean) -> Unit, onAccess: () -> Unit, onRefresh: () -> Unit) {
+    private fun Home(cfg: AgentConfig, access: Boolean, count: Int, recent: String, onToggle: (Boolean) -> Unit, onAccess: () -> Unit, onRefresh: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("ZOZ Notification Agent (V1, local only)", style = MaterialTheme.typography.titleMedium)
             Text("Reads WhatsApp / WhatsApp Business notifications on this phone only. Nothing is sent, uploaded or replied automatically. " +
@@ -96,6 +105,7 @@ class MainActivity : ComponentActivity() {
             Text(if (access) "Notification access: granted / الإذن ممنوح" else "Notification access: NOT granted / الإذن غير ممنوح (التقاط متعذر)")
             Button(onClick = onAccess) { Text("Open notification access settings / فتح إعدادات الإذن") }
             Text("Saved items: $count")
+            Text("Reply attempts (last 5, no text stored): " + recent.ifEmpty { "none" })
             OutlinedButton(onClick = { onToggle(false) }, enabled = cfg.captureEnabled, modifier = Modifier.fillMaxWidth()) {
                 Text("STOP NOW / إيقاف فوري")
             }
@@ -106,8 +116,10 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun LogScreen(
         entries: List<LogEntry>, open: LogEntry?, onOpen: (LogEntry) -> Unit, onClose: () -> Unit,
-        onApprove: (LogEntry) -> Unit, onReject: (LogEntry) -> Unit, onCopy: (String) -> Unit
+        onApprove: (LogEntry) -> Unit, onReject: (LogEntry) -> Unit, onCopy: (String) -> Unit,
+        cfg: AgentConfig, lastResult: String?, onSend: (LogEntry) -> Unit
     ) {
+        var confirmSend by remember { mutableStateOf(false) }
         if (open != null) {
             val ar = open.lang == Lang.AR
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -123,7 +135,16 @@ class MainActivity : ComponentActivity() {
                 }
                 val copyable = ApprovalGate.copyableReply(open)
                 Button(onClick = { copyable?.let(onCopy) }, enabled = copyable != null) { Text("Copy reply (paste it yourself in WhatsApp) / نسخ الرد") }
-                Text("V1 never sends. You send from the official WhatsApp app. / لا يرسل التطبيق أبدًا، الإرسال يدويًا من واتساب.")
+                if (open.status == Status.APPROVED && cfg.replyEnabled) {
+                    if (!confirmSend) {
+                        OutlinedButton(onClick = { confirmSend = true }) { Text("Send this reply in WhatsApp (one tap, one message) / إرسال") }
+                    } else {
+                        Button(onClick = { confirmSend = false; onSend(open) }) { Text("Confirm send now to ${open.conversation} / تأكيد الإرسال") }
+                    }
+                }
+                lastResult?.let { Text("Last attempt: $it") }
+                Text("Nothing is sent automatically. Sending needs your approval and your tap, for whitelisted one-to-one chats only. If the notification is gone, it fails and sends nothing. / لا إرسال تلقائي.")
+                Text("Without the send tap, you send from the official WhatsApp app. / أو أرسل يدويًا من واتساب.")
                 OutlinedButton(onClick = onClose) { Text("Back / رجوع") }
             }
             return
@@ -147,14 +168,15 @@ class MainActivity : ComponentActivity() {
     @Composable
     private fun SettingsScreen(cfg: AgentConfig, onChange: (AgentConfig) -> Unit, onWipe: () -> Unit) {
         var newName by remember { mutableStateOf("") }
+        var newAllowed by remember { mutableStateOf("") }
         var confirmWipe by remember { mutableStateOf(false) }
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Apps / التطبيقات")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CaptureMode.values().forEach { m ->
-                    OutlinedButton(onClick = { onChange(cfg.copy(mode = m)) }, enabled = cfg.mode != m) {
-                        Text(when (m) { CaptureMode.BOTH -> "Both"; CaptureMode.WHATSAPP_ONLY -> "WhatsApp"; CaptureMode.BUSINESS_ONLY -> "Business" })
-                    }
+                    val label = when (m) { CaptureMode.BOTH -> "Both"; CaptureMode.WHATSAPP_ONLY -> "WhatsApp"; CaptureMode.BUSINESS_ONLY -> "Business" }
+                    if (cfg.mode == m) Button(onClick = { }) { Text("\u2713 $label") }
+                    else OutlinedButton(onClick = { onChange(cfg.copy(mode = m)) }) { Text(label) }
                 }
             }
             Text("Excluded chats or people / محادثات مستثناة")
@@ -168,8 +190,26 @@ class MainActivity : ComponentActivity() {
             Button(onClick = { if (newName.isNotBlank()) { onChange(cfg.copy(excluded = cfg.excluded + newName.trim())); newName = "" } }) { Text("Add exclusion / إضافة") }
             Text("Keep history for ${cfg.retentionDays} days / مدة الاحتفاظ")
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1, 7, 30).forEach { d -> OutlinedButton(onClick = { onChange(cfg.copy(retentionDays = d)) }, enabled = cfg.retentionDays != d) { Text("$d d") } }
+                listOf(1, 7, 30).forEach { d ->
+                    if (cfg.retentionDays == d) Button(onClick = { }) { Text("\u2713 $d d") }
+                    else OutlinedButton(onClick = { onChange(cfg.copy(retentionDays = d)) }) { Text("$d d") }
+                }
             }
+            Text("Reply by hand (V2) / الرد اليدوي", style = MaterialTheme.typography.titleSmall)
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (cfg.replyEnabled) "Reply tap ON / مفعّل" else "Reply tap OFF / متوقف (الافتراضي)")
+                Switch(checked = cfg.replyEnabled, onCheckedChange = { onChange(cfg.copy(replyEnabled = it)) })
+            }
+            Text("Allowed chats (one-to-one only, name exactly as WhatsApp shows it) / محادثات مسموحة")
+            cfg.replyWhitelist.forEach { n ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(n)
+                    OutlinedButton(onClick = { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist - n)) }) { Text("Remove") }
+                }
+            }
+            OutlinedTextField(value = newAllowed, onValueChange = { newAllowed = it }, label = { Text("Allowed chat name") })
+            Button(onClick = { if (newAllowed.isNotBlank()) { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist + newAllowed.trim())); newAllowed = "" } }) { Text("Allow chat / سماح") }
+            Text("Nothing is ever sent automatically. Each reply needs your tap on an approved draft. / لا إرسال تلقائي أبدًا.")
             Text("History is stored only in this app's private storage, as plain text (not encrypted in V1). / السجل محلي وغير مشفر في V1.")
             if (!confirmWipe) {
                 OutlinedButton(onClick = { confirmWipe = true }) { Text("Delete all history / حذف السجل") }

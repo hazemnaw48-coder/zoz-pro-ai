@@ -17,7 +17,10 @@ data class AgentConfig(
     val captureEnabled: Boolean = false,
     val mode: CaptureMode = CaptureMode.BOTH,
     val excluded: Set<String> = emptySet(),
-    val retentionDays: Int = 7
+    val retentionDays: Int = 7,
+    /** V2 reply by hand: OFF by default. Even when ON, only whitelisted one-to-one chats and only on an owner tap per message. */
+    val replyEnabled: Boolean = false,
+    val replyWhitelist: Set<String> = emptySet()
 )
 
 data class RawLine(val sender: String?, val text: String, val timeMs: Long)
