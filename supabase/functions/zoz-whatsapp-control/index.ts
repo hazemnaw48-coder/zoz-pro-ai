@@ -231,13 +231,15 @@ async function inbound(c:any,m:any,profiles:any[]) {
     // Reuse the established internal owner scope from existing company tasks.
     const ownerRows=await db("zoz_pro_company_tasks?owner_id=eq.3361f235-cf85-4678-b7ab-87068f06c207&select=owner_id&limit=1");
     const ownerId=Array.isArray(ownerRows)?clean(ownerRows[0]?.owner_id,64):"";
-    const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id&limit=1");
+    const agentRows=await db("zoz_pro_company_agents?agent_key=eq.services_manager&status=eq.active&select=id,department_id&limit=1");
     const agentId=Array.isArray(agentRows)?agentRows[0]?.id:null;
+    const departmentId=Array.isArray(agentRows)?agentRows[0]?.department_id:null;
+    if(!agentId||!departmentId)throw new Error("inbound_task_department_unresolved");
     if(!/^[0-9a-f-]{36}$/i.test(ownerId))throw new Error("internal_owner_identity_unavailable");
     const priorTasks=await db("zoz_pro_company_tasks?owner_id=eq."+enc(ownerId)+"&input->>source_provider_message_id=eq."+enc(providerId)+"&select=id,status&limit=1");
     let taskId=Array.isArray(priorTasks)?priorTasks[0]?.id:null;
     if(!taskId){
-      const task=buildInboundAgentTask({ownerId,agentId,messageId:saved[0].id,providerMessageId:providerId,
+      const task=buildInboundAgentTask({ownerId,agentId,departmentId,messageId:saved[0].id,providerMessageId:providerId,
         conversationId:conv.id,contactId:contact.id,channelId:c.id,sender:"+"+wa,text,
         classification:decision,receivedAt:at});
       const created=await db("zoz_pro_company_tasks",{method:"POST",headers:{Prefer:"return=representation"},body:JSON.stringify(task)});
@@ -284,7 +286,7 @@ async function webhook(req:Request,raw:string) {
       const value=change?.value||{},phone=clean(value?.metadata?.phone_number_id,80);
       const rows=phone?await db("zoz_whatsapp_channels?phone_number_id=eq."+enc(phone)+"&select=*&limit=1"):[];
       const c=Array.isArray(rows)?rows[0]:null;
-      if(!c){ignored++;continue;}
+      if(!c){ignored++;await audit(null,"provider","webhook_channel_unmatched","ignored",{phone_number_id:phone||null}).catch(()=>null);continue;}
       const eventKey=await hash(String(entry?.id||"")+":"+phone+":"+JSON.stringify(value?.messages||[])+":"+JSON.stringify(value?.statuses||[]));
       const events=await db("zoz_whatsapp_webhook_events?on_conflict=provider_event_key",{method:"POST",headers:{Prefer:"resolution=ignore-duplicates,return=representation"},body:JSON.stringify({
         channel_id:c.id,provider_event_key:eventKey,event_type:"messages",phone_number_id:phone,payload_hash:await hash(raw)
