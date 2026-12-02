@@ -80,7 +80,7 @@ class ReplyTest {
 
     @Test fun sender_exception_becomes_failed_error() {
         val g = ReplyGate(InMemoryAttemptLog())
-        val r = g.send(entry(), cfg(), T0) { _, _, _ -> throw IllegalStateException("x") }
+        val r = g.send(entry(), cfg(), T0, ReplySender { _, _, _ -> throw IllegalStateException("x") })
         assertEquals(ReplyResult.FAILED_ERROR, r)
     }
 
