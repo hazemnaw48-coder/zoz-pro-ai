@@ -27,6 +27,7 @@ object ReplyDispatcher {
     }
     fun forget(app: WaApp, key: String) { live.remove(k(app, key)) }
     fun clear() = live.clear()
+    fun liveCount() = live.size
     fun hasLive(app: WaApp, key: String) = live.containsKey(k(app, key))
 
     fun sender(ctx: Context) = ReplySender { app, key, text ->
