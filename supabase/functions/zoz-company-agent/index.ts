@@ -1480,7 +1480,7 @@ Deno.serve(async (req: Request) => {
     if (scheduled && action !== "run_next") return reply({ ok: false, error: "Scheduled access is limited to safe queued-task execution." }, 403);
 
     if (action === "status") {
-      const [departments, agents, tools, connections, access, tasks, runs, models, channels, socialChannels, books, productionCycles, devices, companyMemory] = await Promise.all([
+      const [departments, agents, tools, connections, access, tasks, runs, models, channels, socialChannels, books, productionCycles, devices, companyMemory, fieldopsCompanies, bookSalesSnapshots, adConnections, adDrafts, productLeads] = await Promise.all([
         rest("zoz_pro_company_departments?select=id,department_key,name_ar,name_en,mission,status,priority&order=priority.asc"),
         rest("zoz_pro_company_agents?select=id,agent_key,name_ar,role_title,mission,status,autonomy_level,runtime_type,runtime_ref,department_id,budget_monthly,currency&order=created_at.asc"),
         rest("zoz_pro_tool_catalog?is_visible=eq.true&select=id,tool_key,name,provider,category,description,capabilities,pricing_model,access_mode,install_required,api_key_required,integration_status,setup_url,notes,is_visible&order=category.asc,name.asc"),
