@@ -40,11 +40,17 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         val lines = ArrayList<RawLine>()
         val parcels = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (parcels != null) {
-            val msgs = runCatching { Notification.MessagingStyle.Message.getMessagesFromBundleArray(parcels) }.getOrNull()
-            msgs?.forEach { m ->
-                val t = m.text?.toString() ?: return@forEach
-                val sender = if (Build.VERSION.SDK_INT >= 28) m.senderPerson?.name?.toString() else m.sender?.toString()
-                lines += RawLine(sender, t, m.timestamp)
+            // Same keys Android uses inside MessagingStyle bundles ("text", "time", "sender", "sender_person").
+            for (parcel in parcels) {
+                val b = parcel as? android.os.Bundle ?: continue
+                val t = b.getCharSequence("text")?.toString() ?: continue
+                var sender: String? = null
+                if (Build.VERSION.SDK_INT >= 28) {
+                    val person = b.getParcelable<android.app.Person>("sender_person")
+                    sender = person?.name?.toString()
+                }
+                if (sender == null) sender = b.getCharSequence("sender")?.toString()
+                lines += RawLine(sender, t, b.getLong("time", s.postTime))
             }
         }
         val conversationKey = (n.shortcutId ?: s.tag ?: title ?: "").ifEmpty { "unknown" }
