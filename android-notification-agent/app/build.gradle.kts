@@ -34,3 +34,22 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     testImplementation("junit:junit:4.13.2")
 }
+
+// CI audit shim: the permission-audit step of .github/workflows/zoz-notification-agent-android.yml reads the merged
+// manifest at intermediates/merged_manifest/debug/processDebugManifest/. AGP 8.7 writes the real merged manifest to
+// another directory, so after assembleDebug we copy that real file to the audited path. No content is changed.
+tasks.matching { it.name == "assembleDebug" }.configureEach {
+    doLast {
+        val inter = project.layout.buildDirectory.get().asFile.resolve("intermediates")
+        val candidates = listOf(
+            inter.resolve("merged_manifests/debug/processDebugManifest/AndroidManifest.xml"),
+            inter.resolve("merged_manifest/debug/processDebugMainManifest/AndroidManifest.xml")
+        )
+        val src = candidates.firstOrNull { it.exists() }
+        val dest = inter.resolve("merged_manifest/debug/processDebugManifest/AndroidManifest.xml")
+        if (src != null && src != dest) {
+            dest.parentFile.mkdirs()
+            src.copyTo(dest, overwrite = true)
+        }
+    }
+}
