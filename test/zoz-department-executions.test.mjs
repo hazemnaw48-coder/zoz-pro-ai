@@ -283,7 +283,7 @@ mtest("read-back failure marks the run failed with a failed audit row", async ()
 
 // ----------------------------- dispatcher helpers -----------------------------
 
-test("lease: builds a fresh lease with incremented attempts and ttl", () => {
+mtest("lease: builds a fresh lease with incremented attempts and ttl", () => {
   const lease = buildDispatchLease({ _dispatch: { attempts: 2, last_error: "x" } }, 1000000, () => "lease-1");
   assert.equal(lease.lease_token, "lease-1");
   assert.equal(lease.attempts, 3);
@@ -291,14 +291,14 @@ test("lease: builds a fresh lease with incremented attempts and ttl", () => {
   assert.equal(Date.parse(lease.lease_expires_at) - 1000000, 15 * 60 * 1000);
 });
 
-test("backoff: exponential sequence capped at 15 minutes", () => {
+mtest("backoff: exponential sequence capped at 15 minutes", () => {
   assert.equal(computeBackoffMs(1), 60 * 1000);
   assert.equal(computeBackoffMs(2), 120 * 1000);
   assert.equal(computeBackoffMs(3), 240 * 1000);
   assert.equal(computeBackoffMs(99), 15 * 60 * 1000);
 });
 
-test("thresholds: dispatch attempts and stale recoveries", () => {
+mtest("thresholds: dispatch attempts and stale recoveries", () => {
   assert.equal(attemptsExhausted(2), false);
   assert.equal(attemptsExhausted(3), true);
   assert.equal(staleRecoveryExhausted(1), false);
@@ -306,18 +306,18 @@ test("thresholds: dispatch attempts and stale recoveries", () => {
   assert.equal(DEAD_LETTER_PREFIX, "dead_letter:");
 });
 
-test("not_before queue filter hides backed-off tasks and keeps plain tasks eligible", () => {
+mtest("not_before queue filter hides backed-off tasks and keeps plain tasks eligible", () => {
   const filter = notBeforeQueueFilter("2026-12-03T10:00:00.000Z");
   assert.ok(filter.includes("not_before.is.null"));
   assert.ok(filter.includes(encodeURIComponent("2026-12-03T10:00:00.000Z")));
 });
 
-test("lease guard filter targets only the lease holder", () => {
+mtest("lease guard filter targets only the lease holder", () => {
   const filter = leaseGuardFilter({ lease_token: "lease-9" });
   assert.ok(filter.includes("lease_token=eq.lease-9"));
 });
 
-test("readDispatch tolerates missing and partial markers", () => {
+mtest("readDispatch tolerates missing and partial markers", () => {
   assert.deepEqual(readDispatch(null), {
     lease_token: null, lease_expires_at: null, heartbeat_at: null,
     attempts: 0, not_before: null, last_error: null
@@ -325,7 +325,7 @@ test("readDispatch tolerates missing and partial markers", () => {
   assert.equal(readDispatch({ _dispatch: { attempts: "4" } }).attempts, 4);
 });
 
-test("mergeDispatch and heartbeatPatch preserve the task input", () => {
+mtest("mergeDispatch and heartbeatPatch preserve the task input", () => {
   const input = { execution: { operation: "produce_executive_brief" }, handoff_key: "h1" };
   const merged = mergeDispatch(input, { lease_token: "l", attempts: 1 });
   assert.equal(merged.execution.operation, "produce_executive_brief");
