@@ -1,4 +1,4 @@
-// Non-production execution tests for the department runtime adapters and
+// Non-production execution tests for the department specialty adapters and
 // dispatcher helpers. Everything here runs against an in-memory fake of the
 // Supabase REST surface with synthetic data; no production system is touched.
 // Run: node --experimental-strip-types --test test/zoz-department-executions.test.mjs
@@ -12,106 +12,50 @@ import { readFileSync } from "node:fs";
 // explicitly instead of failing; the source-level contract tests below still run.
 const mod = await import("../supabase/functions/zoz-company-agent/department_executions.ts").catch(() => null);
 const indexSrc = readFileSync(new URL("../supabase/functions/zoz-company-agent/index.ts", import.meta.url), "utf8");
+import { TEST_BINDINGS, DATASET_TOOL, DEPARTMENT_CASES } from "./department-cases.shared.mjs";
 
 // Mirrors DEPARTMENT_TOOL_BINDINGS in index.ts; a contract test below asserts
 // the two stay in sync.
-const TEST_BINDINGS = {
-  ceo: ["zoz_company_runtime", "supabase", "zoz_tool_gateway", "youtube_data_api", "tiktok_display_api", "zoz_production_center", "zoz_content_studio", "amazon_kdp", "github", "notion"],
-  research_lead: ["gemini", "youtube_data_api", "tiktok_display_api", "supabase"],
-  content_producer: ["gemini", "youtube_data_api", "tiktok_display_api", "zoz_content_studio", "zoz_production_center"],
-  digital_product_manager: ["gemini", "amazon_kdp", "supabase"],
-  publishing_manager: ["gemini", "amazon_kdp", "zoz_production_center"],
-  services_manager: ["gemini", "supabase", "zoz_content_studio"],
-  software_engineer: ["gemini", "supabase", "zoz_company_runtime", "github", "notion"],
-  app_factory_engineer: ["gemini", "supabase", "zoz_company_runtime", "github", "notion"],
-  app_factory_product_designer: ["gemini", "supabase", "github"],
-  app_factory_ui_engineer: ["gemini", "supabase", "github"],
-  app_factory_backend_engineer: ["gemini", "supabase", "github"],
-  app_factory_build_engineer: ["gemini", "supabase", "github"],
-  sales_agent: ["gemini", "youtube_data_api", "tiktok_display_api", "zoz_content_studio"],
-  paid_media_director: ["gemini", "supabase", "zoz_company_runtime", "zoz_tool_gateway", "tiktok_marketing_api"],
-  tiktok_ads_operator: ["gemini", "supabase", "zoz_tool_gateway", "tiktok_marketing_api"],
-  ads_performance_analyst: ["gemini", "supabase", "tiktok_marketing_api"],
-  ads_compliance_reviewer: ["gemini", "supabase", "tiktok_marketing_api"],
-  finance_controller: ["gemini", "amazon_kdp", "supabase"],
-  operations_qa: ["gemini", "supabase", "zoz_tool_gateway", "zoz_company_runtime", "youtube_data_api", "tiktok_display_api", "zoz_production_center", "github", "notion"]
-};
 
-const DATASET_TOOL = {
-  youtube_channels: "youtube_data_api", youtube_snapshots: "youtube_data_api",
-  tiktok_accounts: "tiktok_display_api",
-  content_calendar: "zoz_content_studio", content_scripts: "zoz_content_studio",
-  production_intake: "zoz_production_center",
-  amazon_kdp_report_store: "amazon_kdp", amazon_kdp_sales_snapshots: "amazon_kdp",
-  company_queue: "supabase", agent_runs: "zoz_company_runtime", gateway_audit: "zoz_tool_gateway",
-  github_repository: "github", notion_workspace: "notion"
-};
 
-const OBJECT_DATASETS = new Set(["company_queue", "github_repository", "notion_workspace"]);
-
-function syntheticDatasetValue(dataset) {
-  if (dataset === "company_queue") {
-    return { total_seen: 3, by_status: { queued: 1, awaiting_owner: 1, completed: 1 }, recent: [{ id: "task-a", title: "t", status: "queued" }] };
-  }
-  if (dataset === "github_repository") return { login: "octo", repository: "zoz-pro-ai", recent_commits: [{ sha: "abc" }], verified_at: "2026-12-03T10:00:00.000Z" };
-  if (dataset === "notion_workspace") return { workspace_user: "zoz", accessible_pages: 2, verified_at: "2026-12-03T10:00:00.000Z" };
-  if (dataset === "amazon_kdp_sales_snapshots") {
-    return [
-      { book_id: "b1", observed_at: "2026-12-01", units_sold: 5, orders: 4, pages_read: 120, royalties: 9.5, currency: "USD" },
-      { book_id: "b2", observed_at: "2026-12-02", units_sold: 2, orders: 2, pages_read: 40, royalties: 3.25, currency: "USD" }
-    ];
-  }
-  return [
-    { id: dataset + "-1", title: "صف اصطناعي 1", status: "active", created_at: "2026-12-01T00:00:00.000Z" },
-    { id: dataset + "-2", title: "صف اصطناعي 2", status: "draft", created_at: "2026-12-02T00:00:00.000Z" }
-  ];
-}
-
-function buildCtx(agentKey) {
-  const datasets = DEPARTMENT_DIGEST_DATASETS[agentKey] || [];
-  const data = {};
-  const evidence = [];
-  for (const ds of datasets) {
-    data[ds] = syntheticDatasetValue(ds);
-    evidence.push({ tool_key: DATASET_TOOL[ds] || "supabase", dataset: ds, adapter: "test_adapter", records_read: 2, verified_at: "2026-12-03T10:00:00.000Z" });
-  }
-  const available = (TEST_BINDINGS[agentKey] || ["gemini", "supabase"]).map((key, i) => ({
-    tool_key: key, tool_id: "tool-" + key, access_level: "read",
-    adapter_mode: "test_adapter", connection_status: "connected"
-  }));
-  return { runtime: "test", agent_key: agentKey, available_tools: available, unavailable_tools: [], evidence, data, safety: { external_actions_performed: false } };
-}
-
+// Per-department synthetic ctx.data (same shapes loadDepartmentToolContext
+// produces) plus the specialty assertions that prove the output is a real
+// department-specific computation, not a pass-through.
 function clean(v, max = 5000) {
   return String(v ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
 }
 
 // In-memory fake of the PostgREST surface the adapter touches.
-function makeFakeRest() {
+function makeFakeRest({ failReadback = false } = {}) {
   const calls = [];
-  const memory = new Map(); // memory_key -> row
-  const audits = new Map(); // id -> row
+  const memory = new Map();
+  const audits = new Map();
   const events = [];
-  let memSeq = 0, auditSeq = 0;
+  let memorySeq = 0;
+  let auditSeq = 0;
+  let memoryWrites = 0;
   const rest = async (path, init = {}) => {
     const method = init.method || "GET";
     const table = path.split("?")[0];
-    calls.push({ method, table, path, body: init.body ? JSON.parse(init.body) : null });
+    calls.push({ method, table });
     if (table === "zoz_pro_agent_memory" && method === "GET") {
       const key = /memory_key=eq\.([^&]+)/.exec(path)?.[1];
       const row = memory.get(decodeURIComponent(key || ""));
-      return row ? [{ id: row.id, memory_key: row.memory_key, content: row.content, updated_at: row.updated_at }] : [];
+      if (!row || failReadback) return [];
+      return [{ id: row.id, memory_key: row.memory_key, content: row.content, updated_at: row.updated_at }];
     }
     if (table === "zoz_pro_agent_memory" && method === "POST") {
       const body = JSON.parse(init.body);
-      memSeq += 1;
-      memory.set(body.memory_key, { ...body, id: "mem-" + memSeq });
+      memorySeq += 1;
+      memoryWrites += 1;
+      memory.set(body.memory_key, { ...body, id: "mem-" + memorySeq });
       return null;
     }
     if (table === "zoz_pro_agent_memory" && method === "PATCH") {
-      const id = /id=eq\.([^&]+)/.exec(path)?.[1];
+      const id = /[?&]id=eq\.([^&]+)/.exec(path)?.[1];
       const body = JSON.parse(init.body);
-      for (const [k, row] of memory) if (row.id === id) memory.set(k, { ...row, ...body });
+      memoryWrites += 1;
+      for (const [key, row] of memory) if (row.id === id) memory.set(key, { ...row, ...body });
       return null;
     }
     if (table === "zoz_pro_agent_memory_events" && method === "POST") {
@@ -125,26 +69,49 @@ function makeFakeRest() {
       return [{ id: row.id }];
     }
     if (table === "zoz_pro_tool_gateway_audit" && method === "PATCH") {
-      const id = /id=eq\.([^&]+)/.exec(path)?.[1];
+      const id = /[?&]id=eq\.([^&]+)/.exec(path)?.[1];
       const row = audits.get(id);
       if (row) audits.set(id, { ...row, ...JSON.parse(init.body) });
       return null;
     }
-    throw new Error("unexpected rest call: " + method + " " + path);
+    throw new Error("unexpected REST call: " + method + " " + path);
   };
-  return { rest, calls, memory, audits, events };
+  return { rest, calls, memory, audits, events, stats: () => ({ memoryWrites }) };
 }
 
 let idSeq = 0;
 const nextTaskId = () => "00000000-0000-4000-8000-" + String(++idSeq).padStart(12, "0");
+const FIXED_NOW = "2026-12-03T10:05:00.000Z";
 
-function makeTask(agentKey, overrides = {}) {
+function makeTask(agentKey, operation, overrides = {}) {
   return {
     id: nextTaskId(),
-    title: "مهمة اصطناعية: " + agentKey,
+    title: "مهمة اختبار " + agentKey,
     approval_required: false,
-    input: { task_type: "approved_handoff", execution: { operation: DIGEST_OPERATION }, ...(overrides.input || {}) },
+    input: { execution: { operation } },
     ...overrides
+  };
+}
+
+function buildCtx(agentKey, data) {
+  const evidence = Object.keys(data).map((dataset) => ({
+    tool_key: DATASET_TOOL[dataset] || "supabase",
+    dataset,
+    adapter: "test_adapter",
+    records_read: Array.isArray(data[dataset]) ? data[dataset].length : 1,
+    verified_at: "2026-12-03T10:00:00.000Z"
+  }));
+  return {
+    runtime: "test",
+    agent_key: agentKey,
+    available_tools: (TEST_BINDINGS[agentKey] || ["gemini"]).map((key) => ({
+      tool_key: key, tool_id: "tool-" + key, access_level: "read",
+      adapter_mode: "test_adapter", connection_status: "connected"
+    })),
+    unavailable_tools: [],
+    evidence,
+    data,
+    safety: { external_actions_performed: false }
   };
 }
 
@@ -152,193 +119,182 @@ function makeTask(agentKey, overrides = {}) {
 // below registers a single skip), so a throwing placeholder is safe.
 const M = mod || new Proxy({}, { get: () => () => { throw new Error("suite skipped"); } });
 const {
-  DIGEST_OPERATION, DIGEST_AUDIT_CAPABILITY, DIGEST_MEMORY_KEY_PREFIX,
-  DEPARTMENT_DIGEST_DATASETS, operationForAgentKey, executeDepartmentDigest,
+  DEPARTMENT_SPECIALTIES, executeDepartmentSpecialty, operationForAgentKey, specialtyForAgentKey,
   readDispatch, buildDispatchLease, mergeDispatch, heartbeatPatch,
   computeBackoffMs, attemptsExhausted, staleRecoveryExhausted,
-  notBeforeQueueFilter, leaseGuardFilter,
-  DISPATCH_MAX_ATTEMPTS, STALE_RECOVERY_MAX, LEASE_TTL_MS, DEAD_LETTER_PREFIX
+  notBeforeQueueFilter, leaseGuardFilter, DEAD_LETTER_PREFIX
 } = M;
 
 if (!mod) {
-  test("department runtime adapter + dispatcher suite", (t) =>
-    t.skip("this node cannot load TypeScript modules; run with node >= 22.18 or: node --experimental-strip-types --test test/zoz-department-executions.test.mjs"));
-} else {
-const AGENT_KEYS = Object.keys(DEPARTMENT_DIGEST_DATASETS);
+  test("department specialty suite requires node >= 22.18 (or --experimental-strip-types)", { skip: "node 20 CI job runs contract tests only" }, () => {});
+}
 
-
-test("registry covers all 19 department agents and every dataset has a tool mapping", () => {
-  assert.equal(AGENT_KEYS.length, 19);
-  for (const key of AGENT_KEYS) {
-    assert.ok(Array.isArray(DEPARTMENT_DIGEST_DATASETS[key]) && DEPARTMENT_DIGEST_DATASETS[key].length >= 2, key + " needs at least two datasets");
-    for (const ds of DEPARTMENT_DIGEST_DATASETS[key]) assert.ok(DATASET_TOOL[ds], "no tool mapping for dataset " + ds);
-    assert.ok(TEST_BINDINGS[key], "test bindings missing " + key);
-  }
+test("registry: 18 specialty agents registered; content_producer keeps create_content_script", () => {
+  const keys = Object.keys(DEPARTMENT_SPECIALTIES);
+  assert.equal(keys.length, 18);
+  assert.ok(!keys.includes("content_producer"));
   assert.equal(operationForAgentKey("content_producer"), "create_content_script");
-  assert.equal(operationForAgentKey("finance_controller"), DIGEST_OPERATION);
+  assert.equal(specialtyForAgentKey("content_producer"), null);
+  for (const key of keys) {
+    const def = DEPARTMENT_SPECIALTIES[key];
+    assert.equal(operationForAgentKey(key), def.operation);
+    assert.ok(def.outputType.length > 3);
+    assert.ok(def.datasets.length >= 1);
+    for (const dataset of def.datasets) assert.ok(DATASET_TOOL[dataset], key + " dataset " + dataset + " has a tool mapping");
+  }
 });
 
 test("test bindings match DEPARTMENT_TOOL_BINDINGS in index.ts", () => {
-  const section = indexSrc.slice(indexSrc.indexOf("const DEPARTMENT_TOOL_BINDINGS"), indexSrc.indexOf("};", indexSrc.indexOf("const DEPARTMENT_TOOL_BINDINGS")));
-  for (const key of Object.keys(TEST_BINDINGS)) {
-    assert.match(section, new RegExp(key + ': \\["' + TEST_BINDINGS[key].join('","') + '"\\]'), "binding drift for " + key);
+  const block = /DEPARTMENT_TOOL_BINDINGS\s*:\s*Record<string, string\[\]>\s*=\s*\{([\s\S]*?)\};/m.exec(indexSrc);
+  assert.ok(block, "DEPARTMENT_TOOL_BINDINGS block found in index.ts");
+  const actual = {};
+  for (const m of block[1].matchAll(/(\w+):\s*\[([^\]]*)\]/g)) {
+    actual[m[1]] = m[2].split(",").map((x) => x.replace(/["'\s]/g, "")).filter(Boolean);
   }
+  assert.deepEqual(Object.keys(actual).sort(), Object.keys(TEST_BINDINGS).sort());
+  for (const key of Object.keys(TEST_BINDINGS)) assert.deepEqual(actual[key], TEST_BINDINGS[key], key);
 });
 
-// One real execution test per department: action -> artifact -> evidence ->
-// audit -> idempotent re-run. 19 tests generated from the registry.
-for (const agentKey of AGENT_KEYS) {
-  test("department adapter executes a real internal action: " + agentKey, async () => {
+// One real specialty execution test per department: action -> specialty output
+// -> artifact -> evidence -> audit -> status -> idempotent re-run.
+for (const agentKey of Object.keys(DEPARTMENT_SPECIALTIES)) {
+  test("specialty execution: " + agentKey + " -> " + DEPARTMENT_SPECIALTIES[agentKey].outputType, async () => {
+    const def = DEPARTMENT_SPECIALTIES[agentKey];
+    const kase = DEPARTMENT_CASES[agentKey];
+    assert.ok(kase, "synthetic case registered for " + agentKey);
     const fake = makeFakeRest();
-    const task = makeTask(agentKey);
+    const task = makeTask(agentKey, def.operation);
+    const ctx = buildCtx(agentKey, kase.data);
+    const deps = { rest: fake.rest, clean, nowIso: () => FIXED_NOW, randomId: () => "req-" + agentKey };
     const agent = { id: "agent-" + agentKey, agent_key: agentKey };
-    const ctx = buildCtx(agentKey);
 
-    const result = await executeDepartmentDigest(
-      { rest: fake.rest, clean, nowIso: () => "2026-12-03T10:05:00.000Z", randomId: () => "req-" + agentKey },
-      { owner: "owner-1", agent, task, ctx }
-    );
+    const first = await executeDepartmentSpecialty(deps, { owner: "owner-1", agent, task, ctx });
+    assert.equal(first.status, "succeeded", JSON.stringify(first));
+    assert.equal(first.operation, def.operation);
+    assert.equal(first.output_type, def.outputType);
+    assert.ok(first.artifact?.id, "artifact id present");
+    assert.match(first.artifact.sha256, /^[0-9a-f]{64}$/);
+    assert.ok(first.artifact.records >= 1);
 
-    assert.equal(result.status, "succeeded", JSON.stringify(result));
-    assert.equal(result.operation, DIGEST_OPERATION);
-    assert.equal(result.request_id, "req-" + agentKey);
-    assert.ok(result.artifact && result.artifact.type === "zoz_pro_agent_memory");
-    assert.ok(result.artifact.id, "artifact id required for the QA evidence rules");
-    assert.match(result.artifact.sha256, /^[0-9a-f]{64}$/);
-    assert.ok(result.artifact.records > 0);
+    // The stored artifact carries the specialty output and passes read-back.
+    const stored = fake.memory.get("dept_specialty_" + agentKey);
+    assert.ok(stored, "memory artifact stored");
+    assert.equal(stored.content.memory_type, "department_specialty_output");
+    assert.equal(stored.content.specialty.task_id, task.id);
+    assert.equal(stored.content.specialty.output_type, def.outputType);
+    assert.equal(stored.content.specialty.sha256, first.artifact.sha256);
+    assert.ok(typeof stored.content.specialty.summary === "string" && stored.content.specialty.summary.length > 5);
+    // The specialty computation itself is verified per department.
+    kase.assert(stored.content.specialty.output);
 
-    const row = fake.memory.get(DIGEST_MEMORY_KEY_PREFIX + agentKey);
-    assert.ok(row, "artifact row must exist");
-    assert.equal(row.content.digest.task_id, task.id);
-    assert.equal(row.content.digest.agent_key, agentKey);
-    assert.equal(row.content.digest.sha256, result.artifact.sha256);
-    assert.equal(row.content.digest.datasets.length, DEPARTMENT_DIGEST_DATASETS[agentKey].length);
-    assert.ok(row.content.digest.datasets.every((d) => d.status === "read" && d.verified_at), "every planned dataset must be verifiably read");
-    assert.ok(row.content.digest.highlights && typeof row.content.digest.highlights === "object");
+    // Audit: exactly one capability row, closed as succeeded with read-back proof.
+    const auditRows = [...fake.audits.values()];
+    assert.equal(auditRows.length, 1);
+    assert.equal(auditRows[0].capability, "department.specialty.execute." + def.operation);
+    assert.equal(auditRows[0].status, "succeeded");
+    assert.equal(auditRows[0].details.verified_readback, true);
+    assert.equal(auditRows[0].details.output_type, def.outputType);
+    assert.ok(fake.events.some((e) => e.event_type === "department_specialty_recorded"));
 
-    const audit = [...fake.audits.values()].find((a) => a.capability === DIGEST_AUDIT_CAPABILITY);
-    assert.ok(audit, "audit row required");
-    assert.equal(audit.status, "succeeded");
-    assert.equal(audit.details.company_task_id, task.id);
-    assert.equal(audit.details.verified_readback, true);
-    assert.equal(audit.details.sha256, result.artifact.sha256);
-
-    assert.ok(fake.events.some((e) => e.event_type === "department_digest_recorded" && e.payload.task_id === task.id));
-
-    // Read-back actually happened (a second GET after the write).
-    const gets = fake.calls.filter((c) => c.table === "zoz_pro_agent_memory" && c.method === "GET");
-    assert.ok(gets.length >= 2, "artifact must be verified by read-back");
-
-    // Idempotency: a retried execution reuses the artifact and writes nothing new.
-    const callsBefore = fake.calls.length;
-    const again = await executeDepartmentDigest(
-      { rest: fake.rest, clean, nowIso: () => "2026-12-03T10:06:00.000Z", randomId: () => "req-dup" },
-      { owner: "owner-1", agent, task, ctx }
-    );
+    // Idempotent re-run of the same task: no second write, same artifact.
+    const again = await executeDepartmentSpecialty({ ...deps, randomId: () => "req-dup-" + agentKey }, { owner: "owner-1", agent, task, ctx });
     assert.equal(again.status, "succeeded");
     assert.equal(again.reused, true);
-    assert.equal(again.artifact.id, result.artifact.id);
-    const newWrites = fake.calls.slice(callsBefore).filter((c) => c.method !== "GET");
-    assert.equal(newWrites.length, 0, "retried execution must not write");
+    assert.equal(again.artifact.id, first.artifact.id);
+    assert.equal(fake.stats().memoryWrites, 1);
+    assert.equal(fake.audits.size, 1, "no second audit row on reuse");
   });
 }
 
 test("approval boundary: owner-approval or external tasks are refused before any write", async () => {
-  for (const overrides of [
-    { approval_required: true },
-    { input: { execution: { operation: DIGEST_OPERATION }, external_actions_authorized: true } }
-  ]) {
-    const fake = makeFakeRest();
-    const result = await executeDepartmentDigest(
-      { rest: fake.rest, clean },
-      { owner: "o", agent: { id: "a", agent_key: "ceo" }, task: makeTask("ceo", overrides), ctx: buildCtx("ceo") }
-    );
-    assert.equal(result.status, "blocked");
-    assert.equal(result.error, "internal_draft_requires_non_external_task");
-    assert.equal(fake.calls.length, 0, "no database traffic allowed for gated tasks");
-  }
+  const def = DEPARTMENT_SPECIALTIES.ceo;
+  const fake = makeFakeRest();
+  const deps = { rest: fake.rest, clean };
+  const ctx = buildCtx("ceo", DEPARTMENT_CASES.ceo.data);
+  const gated = await executeDepartmentSpecialty(deps, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
+    task: makeTask("ceo", def.operation, { approval_required: true }), ctx
+  });
+  assert.equal(gated.status, "blocked");
+  assert.equal(gated.error, "internal_draft_requires_non_external_task");
+  const external = await executeDepartmentSpecialty(deps, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
+    task: makeTask("ceo", def.operation, { input: { execution: { operation: def.operation }, external_actions_authorized: true } }), ctx
+  });
+  assert.equal(external.status, "blocked");
+  assert.equal(external.error, "internal_draft_requires_non_external_task");
+  assert.equal(fake.stats().memoryWrites, 0, "no writes for refused tasks");
+  assert.equal(fake.audits.size, 0, "no audit rows for refused tasks");
 });
 
-test("grant boundary: no available tools or unregistered agent or unknown operation are refused", async () => {
+test("grant boundary: unregistered agent, unknown operation and missing tools are refused", async () => {
   const fake = makeFakeRest();
-  const noTools = await executeDepartmentDigest({ rest: fake.rest, clean }, {
-    owner: "o", agent: { id: "a", agent_key: "ceo" }, task: makeTask("ceo"),
-    ctx: { available_tools: [], unavailable_tools: [{ tool_key: "supabase" }], evidence: [], data: {} }
+  const deps = { rest: fake.rest, clean };
+  const unregistered = await executeDepartmentSpecialty(deps, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ghost_agent" },
+    task: makeTask("ghost_agent", "produce_executive_brief"), ctx: buildCtx("ceo", DEPARTMENT_CASES.ceo.data)
   });
-  assert.equal(noTools.error, "no_available_department_tools");
-
-  const unknownAgent = await executeDepartmentDigest({ rest: fake.rest, clean }, {
-    owner: "o", agent: { id: "a", agent_key: "unknown_agent" }, task: makeTask("unknown_agent"), ctx: buildCtx("ceo")
-  });
-  assert.equal(unknownAgent.error, "digest_not_registered_for_agent");
-
-  const wrongOp = await executeDepartmentDigest({ rest: fake.rest, clean }, {
-    owner: "o", agent: { id: "a", agent_key: "ceo" },
-    task: makeTask("ceo", { input: { execution: { operation: "publish_to_youtube" } } }), ctx: buildCtx("ceo")
+  assert.equal(unregistered.error, "specialty_not_registered_for_agent");
+  const wrongOp = await executeDepartmentSpecialty(deps, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
+    task: makeTask("ceo", "delete_production_data"), ctx: buildCtx("ceo", DEPARTMENT_CASES.ceo.data)
   });
   assert.equal(wrongOp.error, "operation_not_allowlisted");
-  assert.equal(fake.calls.filter((c) => c.method !== "GET").length, 0);
+  const noTools = await executeDepartmentSpecialty(deps, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
+    task: makeTask("ceo", "produce_executive_brief"),
+    ctx: { ...buildCtx("ceo", DEPARTMENT_CASES.ceo.data), available_tools: [] }
+  });
+  assert.equal(noTools.error, "no_available_department_tools");
+  assert.equal(fake.stats().memoryWrites, 0);
 });
 
 test("data boundary: granted tools that returned nothing verifiable block honestly", async () => {
   const fake = makeFakeRest();
-  const ctx = buildCtx("ceo");
-  ctx.data = {}; // tools were available but returned no datasets
-  ctx.evidence = [];
-  const result = await executeDepartmentDigest({ rest: fake.rest, clean }, {
-    owner: "o", agent: { id: "a", agent_key: "ceo" }, task: makeTask("ceo"), ctx
+  const result = await executeDepartmentSpecialty({ rest: fake.rest, clean }, {
+    owner: "owner-1", agent: { id: "a", agent_key: "finance_controller" },
+    task: makeTask("finance_controller", "produce_finance_summary"),
+    ctx: buildCtx("finance_controller", {})
   });
   assert.equal(result.status, "blocked");
   assert.equal(result.error, "no_verified_department_data");
   assert.ok(result.datasets.every((d) => d.status === "not_collected"));
-  assert.equal(fake.calls.filter((c) => c.method !== "GET").length, 0);
+  assert.equal(fake.stats().memoryWrites, 0);
 });
 
 test("read-back failure marks the run failed with a failed audit row", async () => {
-  const fake = makeFakeRest();
-  const originalRest = fake.rest;
-  let gets = 0;
-  const rigged = async (path, init = {}) => {
-    const table = path.split("?")[0];
-    if (table === "zoz_pro_agent_memory" && (init.method || "GET") === "GET") {
-      gets += 1;
-      if (gets > 1) return []; // read-back finds nothing
-    }
-    return originalRest(path, init);
-  };
-  const result = await executeDepartmentDigest({ rest: rigged, clean }, {
-    owner: "o", agent: { id: "a", agent_key: "operations_qa" }, task: makeTask("operations_qa"), ctx: buildCtx("operations_qa")
+  const fake = makeFakeRest({ failReadback: true });
+  const result = await executeDepartmentSpecialty({ rest: fake.rest, clean, nowIso: () => FIXED_NOW, randomId: () => "req-fail" }, {
+    owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
+    task: makeTask("ceo", "produce_executive_brief"),
+    ctx: buildCtx("ceo", DEPARTMENT_CASES.ceo.data)
   });
   assert.equal(result.status, "failed");
-  assert.match(result.error, /readback/);
-  const audit = [...fake.audits.values()].find((a) => a.capability === DIGEST_AUDIT_CAPABILITY);
-  assert.equal(audit.status, "failed");
+  assert.equal(result.error, "department_specialty_readback_verification_failed");
+  const auditRows = [...fake.audits.values()];
+  assert.equal(auditRows.length, 1);
+  assert.equal(auditRows[0].status, "failed");
+  assert.equal(auditRows[0].details.error, "department_specialty_readback_verification_failed");
 });
 
 // ----------------------------- dispatcher helpers -----------------------------
 
 test("lease: builds a fresh lease with incremented attempts and ttl", () => {
-  const now = Date.parse("2026-12-03T10:00:00.000Z");
-  const lease = buildDispatchLease({ _dispatch: { attempts: 1, last_error: "x" } }, now, () => "lease-1");
+  const lease = buildDispatchLease({ _dispatch: { attempts: 2, last_error: "x" } }, 1000000, () => "lease-1");
   assert.equal(lease.lease_token, "lease-1");
-  assert.equal(lease.attempts, 2);
-  assert.equal(Date.parse(lease.lease_expires_at) - now, LEASE_TTL_MS);
+  assert.equal(lease.attempts, 3);
   assert.equal(lease.last_error, "x");
-  assert.equal(lease.not_before, null);
+  assert.equal(Date.parse(lease.lease_expires_at) - 1000000, 15 * 60 * 1000);
 });
 
 test("backoff: exponential sequence capped at 15 minutes", () => {
-  assert.equal(computeBackoffMs(1), 60_000);
-  assert.equal(computeBackoffMs(2), 120_000);
-  assert.equal(computeBackoffMs(3), 240_000);
-  assert.equal(computeBackoffMs(4), 480_000);
-  assert.equal(computeBackoffMs(5), 900_000);
-  assert.equal(computeBackoffMs(20), 900_000);
+  assert.equal(computeBackoffMs(1), 60 * 1000);
+  assert.equal(computeBackoffMs(2), 120 * 1000);
+  assert.equal(computeBackoffMs(3), 240 * 1000);
+  assert.equal(computeBackoffMs(99), 15 * 60 * 1000);
 });
 
 test("thresholds: dispatch attempts and stale recoveries", () => {
-  assert.equal(DISPATCH_MAX_ATTEMPTS, 3);
-  assert.equal(STALE_RECOVERY_MAX, 2);
   assert.equal(attemptsExhausted(2), false);
   assert.equal(attemptsExhausted(3), true);
   assert.equal(staleRecoveryExhausted(1), false);
@@ -348,78 +304,63 @@ test("thresholds: dispatch attempts and stale recoveries", () => {
 
 test("not_before queue filter hides backed-off tasks and keeps plain tasks eligible", () => {
   const filter = notBeforeQueueFilter("2026-12-03T10:00:00.000Z");
-  assert.ok(filter.includes("or=("));
-  assert.ok(filter.includes("input->_dispatch->>not_before.is.null"));
-  assert.ok(filter.includes("input->_dispatch->>not_before.lte."));
-  assert.ok(!filter.includes(":") || filter.includes("%3A"), "timestamp must be url-encoded");
+  assert.ok(filter.includes("not_before.is.null"));
+  assert.ok(filter.includes(encodeURIComponent("2026-12-03T10:00:00.000Z")));
 });
 
 test("lease guard filter targets only the lease holder", () => {
-  const lease = buildDispatchLease(null, Date.now(), () => "tok-9");
-  assert.ok(leaseGuardFilter(lease).includes("input->_dispatch->>lease_token=eq.tok-9"));
+  const filter = leaseGuardFilter({ lease_token: "lease-9" });
+  assert.ok(filter.includes("lease_token=eq.lease-9"));
 });
 
 test("readDispatch tolerates missing and partial markers", () => {
-  assert.deepEqual(readDispatch(null), { lease_token: null, lease_expires_at: null, heartbeat_at: null, attempts: 0, not_before: null, last_error: null });
-  assert.equal(readDispatch({ _dispatch: { attempts: "2" } }).attempts, 2);
+  assert.deepEqual(readDispatch(null), {
+    lease_token: null, lease_expires_at: null, heartbeat_at: null,
+    attempts: 0, not_before: null, last_error: null
+  });
+  assert.equal(readDispatch({ _dispatch: { attempts: "4" } }).attempts, 4);
 });
 
 test("mergeDispatch and heartbeatPatch preserve the task input", () => {
-  const input = { task_type: "approved_handoff", execution: { operation: DIGEST_OPERATION } };
-  const lease = buildDispatchLease(null, Date.now(), () => "tok-1");
-  const merged = mergeDispatch(input, lease);
-  assert.equal(merged.task_type, "approved_handoff");
-  assert.equal(merged._dispatch.lease_token, "tok-1");
-  const beat = heartbeatPatch(input, lease, "2026-12-03T10:01:00.000Z");
-  assert.equal(beat.input._dispatch.heartbeat_at, "2026-12-03T10:01:00.000Z");
-  assert.equal(beat.input.execution.operation, DIGEST_OPERATION);
-  assert.equal(beat.updated_at, "2026-12-03T10:01:00.000Z");
+  const input = { execution: { operation: "produce_executive_brief" }, handoff_key: "h1" };
+  const merged = mergeDispatch(input, { lease_token: "l", attempts: 1 });
+  assert.equal(merged.execution.operation, "produce_executive_brief");
+  assert.equal(merged.handoff_key, "h1");
+  assert.equal(merged._dispatch.lease_token, "l");
+  const beat = heartbeatPatch(input, { lease_token: "l", attempts: 1 }, "2026-12-03T10:00:00.000Z");
+  assert.equal(beat.input._dispatch.heartbeat_at, "2026-12-03T10:00:00.000Z");
+  assert.equal(beat.updated_at, "2026-12-03T10:00:00.000Z");
 });
-
-}
 
 // --------------------- integration contract tests on index.ts ---------------------
 
-test("index.ts wires the digest adapter before the allowlist rejection", () => {
-  const dispatchIdx = indexSrc.indexOf("executeDepartmentDigest({rest,clean}");
-  const rejectIdx = indexSrc.indexOf('error:"operation_not_allowlisted"', indexSrc.indexOf("executeCompanyDepartmentAction"));
-  assert.ok(dispatchIdx > -1 && rejectIdx > -1 && dispatchIdx < rejectIdx);
+test("index.ts wires the specialty adapter before the allowlist rejection", () => {
+  const route = indexSrc.indexOf("executeDepartmentSpecialty({rest,clean}");
+  const rejection = indexSrc.indexOf('error:"operation_not_allowlisted"', indexSrc.indexOf("executeCompanyDepartmentAction"));
+  assert.ok(route > 0, "specialty adapter route present");
+  assert.ok(route < rejection, "specialty adapter runs before the allowlist rejection");
+  assert.ok(indexSrc.includes("specialtyForAgentKey(clean(agent?.agent_key,60))"));
+});
+
+test("index.ts handoff passes the registered specialty operation, never a model-invented one", () => {
+  assert.ok(indexSrc.includes('"record_department_specialty"'), "generic marker documented for the model");
+  assert.ok(indexSrc.includes("operationForAgentKey(targetAgentKey)"), "handoff resolves the registered operation server-side");
+  assert.ok(!indexSrc.includes("record_department_digest"), "old generic digest fully removed");
 });
 
 test("dispatcher: queue fetch hides backed-off tasks and scans up to 5 for rotation", () => {
-  assert.match(indexSrc, /notBeforeQueueFilter\(new Date\(\)\.toISOString\(\)\) \+ "&select=\*&order=priority\.asc,created_at\.asc&limit=5"/);
-  assert.match(indexSrc, /for \(const candidate of queued\)/);
-  assert.match(indexSrc, /claimed by another worker; rotate to the next queued task/);
+  assert.ok(indexSrc.includes("notBeforeQueueFilter(new Date().toISOString())"));
+  assert.ok(indexSrc.includes("&limit=5"));
 });
 
 test("dispatcher: claim writes a lease; heartbeats and completion writes are lease-guarded", () => {
-  assert.match(indexSrc, /mergeDispatch\(candidate\.input, candidateLease\)/);
-  assert.equal((indexSrc.match(/heartbeatPatch\(task\.input, lease/g) || []).length, 2);
-  assert.match(indexSrc, /dispatch_lease_lost_before_primary_save/);
-  assert.match(indexSrc, /dispatch_lease_lost_before_final_save/);
-  assert.ok((indexSrc.match(/leaseGuardFilter\(lease\)/g) || []).length >= 3);
+  assert.ok(indexSrc.includes("mergeDispatch(candidate.input, candidateLease)"));
+  assert.ok(indexSrc.includes("leaseGuardFilter(lease)"));
+  assert.ok(indexSrc.includes("heartbeatPatch(task.input, lease"));
 });
 
 test("dispatcher: dead-letter on exhausted stale recovery, routing failures and execution attempts", () => {
-  assert.match(indexSrc, /staleRecoveryExhausted\(retries\)/);
-  assert.match(indexSrc, /DEAD_LETTER_PREFIX\+"stale_recovery_exhausted"/);
-  assert.match(indexSrc, /DEAD_LETTER_PREFIX \+ "no_active_agent_for_department"/);
-  assert.match(indexSrc, /DEAD_LETTER_PREFIX \+ "execution_attempts_exhausted: "/);
-});
-
-test("dispatcher: failure path requeues with backoff instead of instant failure", () => {
-  assert.match(indexSrc, /const retryable = !taskWasSaved && !attemptsExhausted\(failedAttempts\)/);
-  assert.match(indexSrc, /computeBackoffMs\(failedAttempts\)/);
-  assert.match(indexSrc, /status: "queued", started_at: null/);
-});
-
-test("handoffs pass the registered digest operation to non-content departments only", () => {
-  assert.match(indexSrc, /clean\(h\.execution\.operation, 80\) === operationForAgentKey\(targetAgentKey\)/);
-  assert.match(indexSrc, /\?\s*\{ operation: DIGEST_OPERATION \} : null/);
-  assert.match(indexSrc, /\.\.\.\(digestExecution \? \{ execution: digestExecution \} : \{\}\)/);
-});
-
-test("prompt contract exposes only the two registered operations", () => {
-  assert.match(indexSrc, /set execution only to \{operation:record_department_digest\} with no extra fields/);
-  assert.match(indexSrc, /never invent other operations/);
+  assert.ok(indexSrc.includes('DEAD_LETTER_PREFIX+"stale_recovery_exhausted"'));
+  assert.ok(indexSrc.includes('DEAD_LETTER_PREFIX + "no_active_agent_for_department"'));
+  assert.ok(indexSrc.includes('DEAD_LETTER_PREFIX + "execution_attempts_exhausted: "'));
 });

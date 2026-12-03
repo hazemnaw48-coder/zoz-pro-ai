@@ -1,7 +1,7 @@
 // Reconciled deployed source snapshot: zoz-company-agent v70 (downloaded 2026-12-03 via Supabase Management API, project oxyzxbkwhafzaztraowc).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import {
-  DIGEST_OPERATION, executeDepartmentDigest, operationForAgentKey,
+  executeDepartmentSpecialty, operationForAgentKey, specialtyForAgentKey,
   readDispatch, buildDispatchLease, mergeDispatch, heartbeatPatch,
   computeBackoffMs, attemptsExhausted, staleRecoveryExhausted,
   notBeforeQueueFilter, leaseGuardFilter, DEAD_LETTER_PREFIX
@@ -768,13 +768,15 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
       const requestedExecution = h.execution && typeof h.execution === "object" &&
         clean(h.execution.operation, 80) === "create_content_script" && deptKey === "content"
         ? h.execution : null;
-      // Non-content departments accept their one registered internal operation
-      // (record_department_digest); anything else is stripped, never executed.
+      // Non-content departments run their one registered specialty operation;
+      // the model proposes the generic marker record_department_specialty (or
+      // the exact operation) and anything else is stripped, never executed.
       const targetAgentKey = agentKeyByDept.get(String(departmentId)) || "";
-      const digestExecution = !requestedExecution && targetAgentKey && targetAgentKey !== "content_producer" &&
-        h.execution && typeof h.execution === "object" &&
-        clean(h.execution.operation, 80) === operationForAgentKey(targetAgentKey)
-        ? { operation: DIGEST_OPERATION } : null;
+      const registeredOp = targetAgentKey && targetAgentKey !== "content_producer" ? operationForAgentKey(targetAgentKey) : "";
+      const proposedOp = h.execution && typeof h.execution === "object" ? clean(h.execution.operation, 80) : "";
+      const digestExecution = !requestedExecution && registeredOp &&
+        (proposedOp === "record_department_specialty" || proposedOp === registeredOp)
+        ? { operation: registeredOp } : null;
       const contentWorkKey = requestedExecution
         ? clean(requestedExecution.channel_id, 40) + "|" + normalizeHandoffTopic(requestedExecution.topic || title)
         : "";
@@ -907,7 +909,8 @@ async function executeCompanyDepartmentAction(owner:string,agent:any,task:any,ct
   const input=task?.input&&typeof task.input==="object"?task.input:{};
   const e=input.execution&&typeof input.execution==="object"?input.execution:null;
   if(!e)return {requested:false,status:"not_requested"};
-  if(clean(e.operation,80)===DIGEST_OPERATION)return await executeDepartmentDigest({rest,clean},{owner,agent,task,ctx});
+  const specialty=specialtyForAgentKey(clean(agent?.agent_key,60));
+  if(specialty&&clean(e.operation,80)===specialty.operation)return await executeDepartmentSpecialty({rest,clean},{owner,agent,task,ctx});
   if(clean(e.operation,80)!=="create_content_script")return {requested:true,status:"blocked",error:"operation_not_allowlisted"};
   if(agent?.agent_key!=="content_producer")return {requested:true,status:"blocked",error:"operation_requires_content_producer"};
   if(task?.approval_required!==false||input.external_actions_authorized===true)return {requested:true,status:"blocked",error:"internal_draft_requires_non_external_task"};
@@ -1798,7 +1801,7 @@ Deno.serve(async (req: Request) => {
         "No paid services and no Make dependency. External integrations are not implicitly callable from this worker.",
         "All public, financial, account, destructive and customer-facing actions require explicit owner approval. Do all reversible analysis, planning, calculations, drafting and internal QA autonomously.",
         "Self-check the deliverable for completeness, internal consistency, evidence versus assumptions, feasibility without recurring cost, and measurable acceptance criteria.",
-        "Return JSON with keys: summary, customer_result (a complete customer-safe direct answer in Arabic, 250+ characters; do not include internal diagnostics or say a task was completed unless evidence proves it), deliverable_markdown (complete useful deliverable, 500+ characters for substantive service requests), evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data. For other departments, set execution only to {operation:record_department_digest} with no extra fields when the receiving department should record a verified operational digest; never invent other operations. For MEHWAR customer tasks, finish a customer-usable text answer autonomously when no external/file production is required; if an actual external action, video/content production, or paid file delivery is required, set requires_owner_approval=true and explain the next step in customer_result.",
+        "Return JSON with keys: summary, customer_result (a complete customer-safe direct answer in Arabic, 250+ characters; do not include internal diagnostics or say a task was completed unless evidence proves it), deliverable_markdown (complete useful deliverable, 500+ characters for substantive service requests), evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data. For other departments, set execution only to {operation:record_department_specialty} with no extra fields when the receiving department should run its registered specialty operation and record a verified specialty output; never invent other operations. For MEHWAR customer tasks, finish a customer-usable text answer autonomously when no external/file production is required; if an actual external action, video/content production, or paid file delivery is required, set requires_owner_approval=true and explain the next step in customer_result.",
         "Task title: " + task.title,
         "Task description: " + task.objective,
         "Task input: " + JSON.stringify(task.input || {}),
