@@ -159,7 +159,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
       }
       if (method === "PATCH") return patchTask(path, body);
       // GET variants
-      if (path.includes("updated_at=lt.")) return []; // stale sweep
+      if (path.includes("updated_at=lt.")) return state.staleTasks || []; // stale sweep
       if (path.includes("error_message=like.")) return state.deadLetters || [];
       if (path.includes("status=eq.queued&department_id=not.is.null")) {
         return [...state.tasks.values()].filter((t) => t.status === "queued" && t.department_id);
@@ -245,6 +245,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
 
   const fetch = async (url, init = {}) => {
     const u = String(url);
+    if (state.jitterMs) await new Promise((r) => setTimeout(r, Math.random() * state.jitterMs)); // real async interleaving
     if (u.includes("/auth/v1/user")) return jsonResponse({ id: OWNER });
     if (u.includes("api.cloudflare.com")) {
       state.modelCalls += 1;
@@ -490,3 +491,58 @@ chainTest("controls: concurrent-tick race is closed by the post-claim recount (c
   assert.equal(task.input._dispatch.lease_token, null);
   assert.ok([...world.state.runs.values()].every((r) => r.status === "failed" && r.error_summary === "daily_run_cap_exceeded_after_claim"));
 });
+
+chainTest("controls: global pause refuses intake, review and run_next; status and controls stay available", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: true, daily_run_cap: null } });
+  await withWorld(world, async () => {
+    const enq = await call(world, { action: "enqueue_task", title: "x", description: "y", department_key: "research" });
+    assert.equal(enq.status, 423);
+    const rev = await call(world, { action: "review_task", task_id: "33333333-3333-4333-8333-333333333333", decision: "accept" });
+    assert.equal(rev.status, 423);
+    const run = await (await call(world, { action: "run_next" })).json();
+    assert.equal(run.ran, false); assert.equal(run.paused, true);
+    const st = await call(world, { action: "autonomy_status" });
+    assert.equal(st.status, 200);
+    const unpause = await (await call(world, { action: "set_autonomy_controls", paused: false })).json();
+    assert.equal(unpause.controls.paused, false);
+    const enq2 = await call(world, { action: "enqueue_task", title: "x", description: "y", department_key: "research" });
+    assert.equal(enq2.status, 200);
+  });
+  assert.equal(world.state.modelCalls, 0);
+});
+
+chainTest("controls: dead-letter writes an observable event row (stale recovery exhausted)", async () => {
+  const stale = { ...stagedQueued(), id: "task-stale", status: "running", input: { _system_retry_recovery_count: 2 } };
+  const world = makeWorld({ stagedTasks: [stale] });
+  world.state.staleTasks = [{ id: "task-stale", input: stale.input }];
+  await withWorld(world, async () => { await call(world, { action: "run_next" }); });
+  const t = world.state.tasks.get("task-stale");
+  assert.equal(t.status, "failed");
+  assert.ok(String(t.error_message).startsWith("dead_letter:"));
+  const ev = world.state.events.find((e) => e.event_type === "company_task_dead_lettered");
+  assert.ok(ev, "dead-letter event recorded");
+  assert.equal(ev.payload.task_id, "task-stale");
+  assert.equal(ev.payload.reason, "stale_recovery_exhausted");
+});
+
+for (const cap of [1, 2]) {
+  chainTest("controls: concurrency harness, cap " + cap + ": N parallel ticks with random async interleaving never start more than the cap (20 rounds)", async () => {
+    let worstCompleted = 0;
+    for (let round = 0; round < 20; round++) {
+      const tasks = Array.from({ length: 4 }, (_, i) => ({ ...stagedQueued(), id: "task-c" + i, created_at: "2026-12-03T10:00:0" + i + ".000Z" }));
+      const world = makeWorld({ stagedTasks: tasks });
+      world.state.jitterMs = 6;
+      world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: cap } });
+      world.state.runsToday = () => [...world.state.runs.values()].filter((r) => r.started_at);
+      await withWorld(world, async () => {
+        await Promise.all(Array.from({ length: 4 }, () => call(world, { action: "run_next" }).then((r) => r.json())));
+      });
+      const live = [...world.state.runs.values()].filter((r) => r.status !== "failed" || r.error_summary !== "daily_run_cap_exceeded_after_claim");
+      worstCompleted = Math.max(worstCompleted, world.state.modelCalls);
+      assert.ok(world.state.modelCalls <= cap, "round " + round + ": model calls " + world.state.modelCalls + " > cap " + cap);
+      assert.ok(live.length <= 2 * cap /* each started task also records one peer-QA run, which is not gated */, "round " + round + ": live runs " + live.length);
+    }
+    assert.ok(worstCompleted <= cap);
+  });
+}

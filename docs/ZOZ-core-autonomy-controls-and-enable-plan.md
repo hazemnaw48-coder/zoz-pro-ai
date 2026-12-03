@@ -60,3 +60,35 @@ Status: GLOBAL STOP = NOT BUILT. A real one needs the same check in each writer 
 
 ### E4. CI compatibility
 CI `ZOZ Pro CI` runs `npm test` on Node 20, which cannot import `.ts`. The retry-sim test now skips explicitly on old Node (like the department-executions suite) instead of failing. Simulated with `--no-experimental-strip-types`: 15 skipped, 0 failed. Real logic runs on Node >= 22.18.
+
+## F. Stage 2 (owner follow-up 16:38 EET): cap, stop, dead-letter, budget
+### F1. Daily cap semantics and concurrency evidence
+- The cap counts rows in `zoz_pro_agent_runs` started today (UTC day), not tasks. Each started task writes one main run plus one peer-QA run, and the QA run is not gated. So cap N allows at most N tasks started and up to 2N run rows.
+- Harness: `test/zoz-company-agent-chain.test.mjs`, "concurrency harness" tests. 4 parallel `run_next` calls against the real handler with a fake REST layer and random async delays, 20 rounds each for cap 1 and cap 2. Result: model calls (tasks started) never exceeded the cap, and run rows never exceeded 2 x cap.
+- What this proves: the check-then-claim race is closed in the in-process model. What it does NOT prove: real Postgres/PostgREST concurrency. The count is not atomic in the database (no lock, no unique constraint). Two ticks that both overshoot both abort, so the cap can under-run but, by the argument above, not over-run. Status: LOCAL HARNESS ONLY. Treat the cap as best-effort until a live concurrency test is approved, and do not rely on it for unattended runs.
+
+### F2. Stop coverage (what the pause flag now covers)
+In `zoz-company-agent` (7 action names) every action except `status`, `autonomy_status` and `set_autonomy_controls` is refused while paused: intake (`enqueue_task`, 423), review (`review_task`, 423), and the cron claim/execution path (`run_next`, ran:false). Tested locally. Unreadable controls fail closed.
+Other functions (action counts from source; none has a shared stop check):
+| Function | Action names | Own stop reference in source | Covered |
+|---|---|---|---|
+| zoz-pro-agent (15-min cron, autonomous_run) | 13 | none | NO |
+| zoz-pro-youtube-analytics (autopilot token) | 43 | none | NO |
+| zoz-screen-factory | 5 | none | NO |
+| zoz-managed-app-control | 10 | none | NO (its commands run via company-agent `run_next`, which IS covered, but its own HTTP actions are not) |
+| zoz-pro-device-agent | 21 | none | NO |
+| zoz-tool-gateway | 10 | none | NO |
+| zoz-pro-agent-control | 6 | none | NO |
+| zoz-canva-multi-adapter | 6 | none | NO |
+| zoz-app-factory-*, zoz-factory-build, zoz-tiktok-ads, zoz-provision-private-repo | handler style differs | none | NO |
+| zoz-whatsapp-control | 9 | emergency_stop / is_enabled referenced | own stop, separate |
+A true global stop needs the same guard added to each function above, one reviewed PR per function, or disabling the Supabase cron jobs (infra change, owner approval). It is NOT built. Do not describe the company-agent pause as a global kill switch.
+
+### F3. Dead-letter observability
+Dead-lettering (route failure exhausted, or stale recovery exhausted) now also writes an `company_task_dead_lettered` row in the existing `zoz_pro_agent_memory_events` table (task id, reason, time). Tested locally. This is an in-system record plus the `dead_lettered_today` count in `autonomy_status`. A push notification (WhatsApp or email) is an external send and is NOT built; it needs separate approval and a design for rate limiting.
+
+### F4. Monthly budget and agent cost (VERIFIED by source read, not enforced)
+- `budget_monthly` is selected from `zoz_pro_company_agents` for display in `status`. No code compares spend with it. NOT ENFORCED.
+- Every run row is written with `estimated_cost: 0` as a constant, and seeded child tasks get `cost_limit: 0`. Real model usage is not measured, so cost tracking is NOT MEASURED, not zero-cost.
+- Model calls use configured provider keys (Cloudflare, Gemini). Whether those plans are free or paid is NOT KNOWN to me. No paid provider or service was enabled or called by this work.
+- To enforce a budget, the code would need real cost accounting per call and a pre-check against a stored limit. That is a design plus likely schema decision, NOT BUILT.

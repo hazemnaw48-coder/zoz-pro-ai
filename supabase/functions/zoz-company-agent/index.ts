@@ -925,6 +925,13 @@ async function countDeadLetteredToday(owner:string):Promise<number>{
   const rows=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.failed&error_message=like."+encodeURIComponent(DEAD_LETTER_PREFIX+"*")+"&updated_at=gte."+encodeURIComponent(utcDayStartIso())+"&select=id&limit=500");
   return Array.isArray(rows)?rows.length:0;
 }
+async function recordDeadLetterEvent(owner:string,taskId:string,reason:string):Promise<void>{
+  // Observable in-system notification (existing events table). It is NOT a push alert.
+  await rest("zoz_pro_agent_memory_events",{method:"POST",headers:{Prefer:"return=minimal"},body:JSON.stringify({
+    owner_id:owner,memory_key:AUTONOMY_CONTROLS_KEY,event_type:"company_task_dead_lettered",
+    payload:{task_id:taskId,reason,at:new Date().toISOString()}
+  })}).catch(()=>null);
+}
 async function executeCompanyDepartmentAction(owner:string,agent:any,task:any,ctx:any,req:Request,scheduledToken:string) {
   const input=task?.input&&typeof task.input==="object"?task.input:{};
   const e=input.execution&&typeof input.execution==="object"?input.execution:null;
@@ -1515,6 +1522,16 @@ Deno.serve(async (req: Request) => {
     const action = clean(body?.action, 40);
     if (scheduled && action !== "run_next") return reply({ ok: false, error: "Scheduled access is limited to safe queued-task execution." }, 403);
 
+    // Company-agent stop: when the owner pauses autonomy, every action of THIS function except
+    // read-only status and the controls themselves is refused (intake, review, claim, execution).
+    // Other functions (zoz-pro-agent, screen-factory, ...) are NOT covered; see the docs.
+    if (!["status", "autonomy_status", "set_autonomy_controls"].includes(action)) {
+      let stopControls: { paused: boolean };
+      try { stopControls = await readAutonomyControls(owner); }
+      catch { return reply({ ok: false, error: "autonomy_controls_unreadable" }, 503); }
+      if (stopControls.paused) return reply(action === "run_next" ? { ok: true, ran: false, paused: true, blocked: "autonomy_paused" } : { ok: false, paused: true, blocked: "autonomy_paused", action }, action === "run_next" ? 200 : 423);
+    }
+
     if (action === "status") {
       const [departments, agents, tools, connections, access, tasks, runs, models, channels, socialChannels, books, productionCycles, devices, companyMemory, fieldopsCompanies, bookSalesSnapshots, adConnections, adDrafts, productLeads] = await Promise.all([
         rest("zoz_pro_company_departments?select=id,department_key,name_ar,name_en,mission,status,priority&order=priority.asc"),
@@ -1698,7 +1715,7 @@ Deno.serve(async (req: Request) => {
         if(staleRecoveryExhausted(retries)){
           await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&task_id=eq."+encodeURIComponent(stale.id)+"&status=eq.running",{method:"PATCH",body:JSON.stringify({status:"failed",finished_at:new Date().toISOString(),error_summary:DEAD_LETTER_PREFIX+"stale_recovery_exhausted"})});
           const dead=await rest("zoz_pro_company_tasks?id=eq."+encodeURIComponent(stale.id)+"&owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({status:"failed",error_message:DEAD_LETTER_PREFIX+"stale_recovery_exhausted",completed_at:new Date().toISOString(),updated_at:new Date().toISOString()})});
-          if(Array.isArray(dead)&&dead.length===1)deadLettered++;
+          if(Array.isArray(dead)&&dead.length===1){deadLettered++;await recordDeadLetterEvent(owner,String(stale.id),"stale_recovery_exhausted");}
           continue;
         }
         await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&task_id=eq."+encodeURIComponent(stale.id)+"&status=eq.running",{method:"PATCH",body:JSON.stringify({status:"failed",finished_at:new Date().toISOString(),error_summary:"stale_execution_recovered_after_20_minutes"})});
@@ -1733,6 +1750,7 @@ Deno.serve(async (req: Request) => {
           if (attemptsExhausted(routeFailures)) {
             await rest("zoz_pro_company_tasks?id=eq." + encodeURIComponent(candidate.id) + "&owner_id=eq." + owner + "&status=eq.queued", { method: "PATCH", body: JSON.stringify({ status: "failed", error_message: DEAD_LETTER_PREFIX + "no_active_agent_for_department", updated_at: new Date().toISOString() }) });
             deadLettered++;
+            await recordDeadLetterEvent(owner, String(candidate.id), "no_active_agent_for_department");
           } else {
             await rest("zoz_pro_company_tasks?id=eq." + encodeURIComponent(candidate.id) + "&owner_id=eq." + owner + "&status=eq.queued", { method: "PATCH", body: JSON.stringify({ input: mergeDispatch(candidate.input, { ...priorDispatch, attempts: routeFailures, not_before: new Date(Date.now() + computeBackoffMs(routeFailures)).toISOString(), last_error: "no_active_agent_for_department" }), error_message: "no_active_agent_for_department", updated_at: new Date().toISOString() }) });
           }
