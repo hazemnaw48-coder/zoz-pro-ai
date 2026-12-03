@@ -22,6 +22,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     lint { abortOnError = true }
+    // Unit tests print the FLOW evidence lines into the CI run log.
+    testOptions { unitTests.all { it.testLogging.showStandardStreams = true } }
 }
 
 // Deliberately minimal: no work-runtime, no networking library, no accessibility helper.
