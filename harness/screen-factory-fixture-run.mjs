@@ -284,7 +284,7 @@ async function main() {
       fixture: true, request_type: "owner_mehwar_product_build", platform: "android_web", product_key: FIXTURE_KEY, product_folder: FIXTURE_FOLDER,
       control_plane: { repository_full_name: SOURCE_REPO, private_source_repository_status: "verified_private", private_source_repository_required: true, source_writer_status: "connected", verified_by: "fixture harness live GitHub check", verified_at: new Date().toISOString() }
     };
-    const rows = await db(`INSERT INTO zoz_pro_android_app_projects (owner_id,project_key,display_name,purpose,repository,branch,lifecycle_status,metadata) VALUES (${esc(OWNER)},${esc(FIXTURE_KEY)},'MEHWAR screen-factory fixture (synthetic, non-production)','Synthetic non-production fixture proving screen-factory to source-writer to build wiring. Not a customer product.',${esc("https://github.com/" + SOURCE_REPO)},${esc(FIXTURE_BRANCH)},'fixture',${j(meta)}) RETURNING id`);
+    const rows = await db(`INSERT INTO zoz_pro_android_app_projects (owner_id,project_key,display_name,purpose,repository,branch,lifecycle_status,metadata) VALUES (${esc(OWNER)},${esc(FIXTURE_KEY)},'MEHWAR screen-factory fixture (synthetic, non-production)','Synthetic non-production fixture proving screen-factory to source-writer to build wiring. Not a customer product.',${esc("https://github.com/" + SOURCE_REPO)},${esc(FIXTURE_BRANCH)},'testing',${j(meta)}) RETURNING id`);
     project = { id: rows[0].id, display_name: "MEHWAR screen-factory fixture (synthetic, non-production)", purpose: "Synthetic non-production fixture proving screen-factory -> source-writer -> build wiring. Not a customer product." };
     note("fixture_project_created", { project_id: project.id });
   }
