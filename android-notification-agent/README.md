@@ -6,7 +6,8 @@ Independent app. Not Flow Bridge (`com.zozpro.flowbridge.*`), not Companion PR #
 - Reads WhatsApp (`com.whatsapp`) and WhatsApp Business (`com.whatsapp.w4b`) notifications **after the user grants Notification access** in Android settings.
 - Local only: aggregation, de-duplication, rule-based classification (AR/EN), summary, reply suggestion, task draft, log screen, settings, instant stop, chat exclusions, history wipe, retention.
 - **No** INTERNET, Accessibility, MANAGE_EXTERNAL_STORAGE or any other `uses-permission`. CI fails the build if one appears (aapt2 + merged manifest gate).
-- **Sending is owner-tapped only.** The owner approves a draft in the app and taps the approval button; the reply then goes through the notification's native reply action (RemoteInput) held in memory. Auto-send was permanently removed (owner directive 2026-12-03): no setting can make the app send by itself.
+- **Ordinary WhatsApp: owner-tapped sending only.** The owner approves a draft in the app and taps the approval button; the reply then goes through the notification's native reply action (RemoteInput) held in memory. The general auto-send was permanently removed (owner directive 2026-12-03 03:18).
+- **WhatsApp Business only: scoped auto reply (directive 03:51).** OFF by default, its own allowlist, hard-coded to `com.whatsapp.w4b` in code, with the safety policy and rate limits (5 min per chat, 6/hour, 20/day). No other channel is affected; there is no general sending.
 - Agent Core / ZOZ Intelligence: documented local contract plus a mock adapter only (`docs/AGENT_CORE_CONTRACT.md`). No network, no real messages passed.
 - Storage: plain text lines in the app's private directory. **Not encrypted.** No encryption is claimed.
 

@@ -22,7 +22,11 @@ data class AgentConfig(
     val replyEnabled: Boolean = false,
     val replyWhitelist: Set<String> = emptySet(),
     /** Owner-edited reply templates, key = "CATEGORY:AR" or "CATEGORY:EN". Validated by ReplyGate.textProblem. */
-    val templates: Map<String, String> = emptyMap()
+    val templates: Map<String, String> = emptyMap(),
+    /** Business-only auto reply (owner directive 2026-12-03 03:51): OFF by default, its own scope and allowlist.
+     *  Ordinary WhatsApp has no auto path at all; these fields can never enable it. */
+    val businessAutoEnabled: Boolean = false,
+    val businessAutoAllowlist: Set<String> = emptySet()
 )
 
 data class RawLine(val sender: String?, val text: String, val timeMs: Long)

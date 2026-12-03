@@ -7,6 +7,7 @@ package com.zozpro.notifagent.core
 data class HealthSnapshot(
     val captureOn: Boolean,
     val replyOn: Boolean,
+    val businessAutoOn: Boolean,
     val entries: Int,
     val attempts: Int,
     val sentLast24h: Int,
@@ -28,7 +29,7 @@ object Health {
         if (lastError != null) notes += "listener_error:$lastError"
         // ok means: capturing, the listener is not in an error state, and nothing failed in the last 24h.
         val ok = cfg.captureEnabled && lastError == null && failed == 0
-        return HealthSnapshot(cfg.captureEnabled, cfg.replyEnabled, entries.size, attempts.size,
+        return HealthSnapshot(cfg.captureEnabled, cfg.replyEnabled, cfg.businessAutoEnabled, entries.size, attempts.size,
             sent, blocked, failed, lastError, ok, notes)
     }
 }
