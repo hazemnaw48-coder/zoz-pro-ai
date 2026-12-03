@@ -92,3 +92,13 @@ Dead-lettering (route failure exhausted, or stale recovery exhausted) now also w
 - Every run row is written with `estimated_cost: 0` as a constant, and seeded child tasks get `cost_limit: 0`. Real model usage is not measured, so cost tracking is NOT MEASURED, not zero-cost.
 - Model calls use configured provider keys (Cloudflare, Gemini). Whether those plans are free or paid is NOT KNOWN to me. No paid provider or service was enabled or called by this work.
 - To enforce a budget, the code would need real cost accounting per call and a pre-check against a stored limit. That is a design plus likely schema decision, NOT BUILT.
+
+## G. Per-department matrix (local fake harness, Node >= 22.18)
+`test/zoz-company-agent-chain.test.mjs` runs each of the 18 registered specialties (`DEPARTMENT_SPECIALTIES`) through the real `zoz-company-agent` handler `run_next` against an in-memory fake REST layer and fake model, synthetic data only. Each test asserts: route to the department agent, specialty execution succeeded, artifact row with SHA-256 read back, independent QA passed, auto-accept, `external_actions_performed` not true, and the accepted task delivers an internal-only queued child (cost_limit 0, external actions off).
+Result: 18/18 pass (ceo, research_lead, digital_product_manager, publishing_manager, services_manager, software_engineer, app_factory_engineer/product_designer/ui_engineer/backend_engineer/build_engineer, sales_agent, paid_media_director, tiktok_ads_operator, ads_performance_analyst, ads_compliance_reviewer, finance_controller, operations_qa).
+Notes and limits:
+- digital_product_manager and publishing_manager first returned `blocked: no_verified_department_data` because the fake had no books/intake tables. That is the correct refusal to claim success. They pass once synthetic rows exist.
+- operations_qa is the QA reviewer for others; its own QA review falls to the `ceo` agent, which the fake now provides.
+- The fake model returns a fixed handoff to digital_products, so handoff TARGET variety is not covered here; the per-target mapping is covered by the adapter tests in zoz-department-executions (36/36).
+- LIVE-TESTED on production (15:47, synthetic task): research, operations, executive only. The other 15 are LOCAL FAKE HARNESS only.
+- On Node < 22.18 (CI runs Node 20) the matrix is not registered and the chain suite skips explicitly.

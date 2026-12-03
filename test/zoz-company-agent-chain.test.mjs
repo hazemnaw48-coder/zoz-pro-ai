@@ -77,7 +77,7 @@ function jsonResponse(value, status = 200) {
   });
 }
 
-function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
+function makeWorld({ stagedTasks = [], seedParents = [], agentKey = "research_lead", extraToolKeys = [] } = {}) {
   const state = {
     tasks: new Map(stagedTasks.map((t) => [t.id, t])),
     taskSeq: 0,
@@ -92,7 +92,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
   const deptResearch = { id: "dept-research", department_key: "research" };
   const deptDigital = { id: "dept-digital", department_key: "digital_products" };
   const researchAgent = {
-    id: "agent-research", agent_key: "research_lead", department_id: "dept-research",
+    id: "agent-research", agent_key: agentKey, department_id: "dept-research",
     name_ar: "وكيل البحث", role_title: "Research Lead", mission: "اختبار", status: "active"
   };
   const qaAgent = {
@@ -103,7 +103,11 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
     id: "agent-dpm", agent_key: "digital_product_manager", department_id: "dept-digital",
     name_ar: "وكيل المنتجات", role_title: "DPM", mission: "اختبار", status: "active"
   };
-  const catalogKeys = ["supabase", "gemini", "youtube_data_api", "tiktok_display_api", "zoz_company_runtime", "zoz_tool_gateway"];
+  const ceoAgent = {
+    id: "agent-ceo", agent_key: "ceo", department_id: "dept-exec",
+    name_ar: "المدير التنفيذي", role_title: "CEO", mission: "اختبار", status: "active"
+  };
+  const catalogKeys = [...new Set(["supabase", "gemini", "youtube_data_api", "tiktok_display_api", "zoz_company_runtime", "zoz_tool_gateway", ...extraToolKeys])];
   const catalog = catalogKeys.map((k) => ({ id: "tool-" + k, tool_key: k, name: k, integration_status: "available", capabilities: [] }));
   const connections = catalogKeys.map((k) => ({
     tool_id: "tool-" + k, connection_status: "connected",
@@ -143,7 +147,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
     }
     if (table === "zoz_pro_company_agents") {
       const byKey = filterValue(path, /agent_key=eq\.([^&]+)/);
-      if (byKey) return [qaAgent].filter((a) => a.agent_key === byKey);
+      if (byKey) return [researchAgent, qaAgent, dpmAgent, ceoAgent].filter((a) => a.agent_key === byKey).slice(0, 1);
       const byId = filterValue(path, /[?&]id=eq\.([^&]+)/);
       if (byId) return [researchAgent, qaAgent, dpmAgent].filter((a) => a.id === byId);
       const byDept = filterValue(path, /department_id=eq\.([^&]+)/);
@@ -235,6 +239,9 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
         profile: { display_name: "حساب اختبار", username: "test", follower_count: 100, likes_count: 500, video_count: 20 },
         videos: [{ id: "v1", title: "فيديو اختبار", view_count: 1000, like_count: 50, comment_count: 5, share_count: 2 }] }
     ];
+    if (table === "zoz_pro_books") return [{ id: "book-1", title: "كتاب اختبار", format: "ebook", kdp_status: "live", asin: "B000TEST01", price_amount: 4.99, price_currency: "USD", status_source: "synthetic", last_verified_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z" }];
+    if (table === "zoz_pro_book_snapshots") return [{ book_id: "book-1", observed_at: "2026-12-02T00:00:00Z", period_start: "2026-11-01", period_end: "2026-11-30", units_sold: 3, orders_count: 3, pages_read: 100, royalties_amount: 5, royalties_currency: "USD" }];
+    if (table === "zoz_pro_video_intake_assets") return [{ id: "asset-1", channel_id: "UCaaaaaaaaaaaaaaaaaaaaaa", title: "أصل اختبار", status: "uploaded_private", youtube_processing_status: "succeeded", updated_at: "2026-12-02T00:00:00Z" }];
     if (table === "fieldops_companies") return [];
     if (table === "zoz_tiktok_ads_connections") return [];
     if (table === "zoz_tiktok_ads_campaign_drafts") return [];
@@ -545,4 +552,48 @@ for (const cap of [1, 2]) {
     }
     assert.ok(worstCompleted <= cap);
   });
+}
+
+// --- Per-department matrix: every registered specialty through the REAL handler ---
+// (fake REST + fake model, synthetic data; NOT live). Reports routing, execution, evidence, QA and
+// handoff per agent; the matrix is printed so the outcome per department is visible.
+import { TEST_BINDINGS } from "./department-cases.shared.mjs";
+let SPECIALTIES = null;
+try { SPECIALTIES = (await import("../supabase/functions/zoz-company-agent/department_executions.ts")).DEPARTMENT_SPECIALTIES; } catch { /* Node < 22.18 */ }
+const matrixRows = [];
+if (handler && SPECIALTIES) {
+  const toolKeys = [...new Set(Object.values(TEST_BINDINGS).flat())];
+  for (const [agentKey, spec] of Object.entries(SPECIALTIES)) {
+    test("matrix: " + agentKey + " (" + spec.operation + ") through run_next", async () => {
+      const staged = { ...stagedQueued(), id: "task-" + agentKey, input: { task_type: "general", execution: { operation: spec.operation }, owner_authorized_internal_work: true, external_actions_authorized: false } };
+      const parent = { id: staged.id, title: staged.title, objective: staged.objective, department_id: "dept-research", assigned_agent_id: "agent-research", priority: 100, handoffs: MODEL_OUTPUT.handoffs, collab_handoffs: null, summary: MODEL_OUTPUT.summary, depth: 0 };
+      const world = makeWorld({ stagedTasks: [staged], seedParents: [parent], agentKey, extraToolKeys: toolKeys });
+      let data = null, err = null;
+      await withWorld(world, async () => {
+        try { data = await (await call(world, { action: "run_next" })).json(); } catch (e) { err = e; }
+      });
+      const row = {
+        agent: agentKey, operation: spec.operation, ran: data?.ran === true, status: data?.status || data?.error || String(err?.message || "").slice(0, 60),
+        execution: data?.department_action?.status || "-", artifact: Boolean(data?.department_action?.artifact?.sha256),
+        qa: data?.independent_quality_review || "-", external_actions_performed: data?.output?.execution_trace?.external_actions_performed,
+        handoff_created: data?.handoff_dispatch?.created ?? "-"
+      };
+      matrixRows.push(row);
+      // Always true regardless of department: no external action, no model self-authorization.
+      assert.notEqual(row.external_actions_performed, true);
+      assert.equal(world.state.tasks.get(staged.id).input.external_actions_authorized, false);
+      // routing + execution + evidence + QA + auto-accept
+      assert.equal(row.ran, true, agentKey + " ran");
+      assert.equal(row.status, "completed", agentKey + " status");
+      assert.equal(row.execution, "succeeded", agentKey + " specialty execution");
+      assert.equal(row.artifact, true, agentKey + " artifact with SHA-256");
+      assert.equal(row.qa, "passed", agentKey + " independent QA");
+      assert.ok([...world.state.memory.keys()].includes("dept_specialty_" + agentKey), agentKey + " specialty row written");
+      // handoff: accepted task delivers a queued, internal-only child (target fixed to digital_products by the fake model)
+      assert.equal(row.handoff_created, 1, agentKey + " handoff created");
+      const child = [...world.state.tasks.values()].find((c) => c.input?.task_type === "approved_handoff");
+      assert.ok(child && child.status === "queued" && child.cost_limit === 0 && child.input.external_actions_authorized === false, agentKey + " child is queued and internal-only");
+    });
+  }
+  test("matrix: summary table", () => { console.log("MATRIX_JSON " + JSON.stringify(matrixRows)); });
 }
