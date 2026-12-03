@@ -99,11 +99,11 @@ class OperationalFlowTest {
         step("11_health", !health.ok && health.notes.contains("capture_off") && health.failedLast24h == 0, health.toString())
 
         // 12. Agent contract: only minimised derived fields leave the entry; the mock adapter never uses the network.
-        val req = AgentCoreBridge.buildRequest("device-test", store.all().first { !it.isGroup }, ownerApprovedUpload = false)
+        val req = AgentCoreBridge.buildRequest("device-test", store.all().first { it.id == entryId }, ownerApprovedUpload = false)
         val mock = MockAgentCoreAdapter()
         val resp = mock.classify(req)
         step("12_agent_contract", !req.ownerApprovedUpload && !mock.usesNetwork && !resp.networkUsed &&
-            resp.requiresOwnerApproval && req.messageCount == 2, "req=${req.schema} network=false approval=${resp.requiresOwnerApproval}")
+            resp.requiresOwnerApproval && req.messageCount == 2, "req=${req.schema} network=false approval=${resp.requiresOwnerApproval} msgs=${req.messageCount}")
 
         println("FLOW_SUMMARY|stages=${steps.size}|all=PASS")
     }
