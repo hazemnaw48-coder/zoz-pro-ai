@@ -4,6 +4,7 @@ import android.content.Context
 import com.zozpro.notifagent.core.AgentConfig
 import com.zozpro.notifagent.core.Engine
 import com.zozpro.notifagent.core.FileAttemptLog
+import com.zozpro.notifagent.core.BusinessAutoPipeline
 import com.zozpro.notifagent.core.ReplyGate
 import com.zozpro.notifagent.core.FileLogStore
 import com.zozpro.notifagent.core.SettingsStore
@@ -17,6 +18,7 @@ class Runtime private constructor(ctx: Context) {
     val engine = Engine(log, { settings.load() })
     val attempts = FileAttemptLog(File(dir, "reply-attempts.txt"))
     val replyGate = ReplyGate(attempts)
+    val businessPipeline = BusinessAutoPipeline(log, replyGate) { settings.load() }
     @Volatile var lastNotificationMs: Long = 0L
     @Volatile var lastError: String? = null
 

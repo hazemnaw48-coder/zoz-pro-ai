@@ -56,12 +56,13 @@ class WhatsAppNotificationListener : NotificationListenerService() {
         )
         val c0 = rt.settings.load()
         rt.lastNotificationMs = System.currentTimeMillis()
-        if (c0.replyEnabled && !raw.isGroup && !raw.isGroupSummary) ReplyDispatcher.remember(app, key, n)
+        if ((c0.replyEnabled || (c0.businessAutoEnabled && app == WaApp.BUSINESS)) && !raw.isGroup && !raw.isGroupSummary) ReplyDispatcher.remember(app, key, n)
         try {
             val now = System.currentTimeMillis()
-            rt.engine.process(raw, now)
-            // No automatic path exists: nothing here ever sends. Replies go out only from the owner's approval
-            // button in the app, through ReplyGate -> ReplyDispatcher (the notification's native reply action).
+            val out = rt.engine.process(raw, now)
+            // The only automatic path is Business-scoped (owner directive 03:51); it no-ops for ordinary WhatsApp,
+            // for the flag off, for unlisted chats and for groups. Manual replies still need the owner's tap.
+            for (id in out.stored) rt.businessPipeline.handle(id, now, ReplyDispatcher.sender(applicationContext))
         } catch (e: Exception) { rt.lastError = e.javaClass.simpleName /* never crash the listener */ }
     }
 

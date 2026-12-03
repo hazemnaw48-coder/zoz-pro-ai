@@ -47,10 +47,12 @@ class OperationalFlowTest {
         step("3_classify", merged.category == Category.PRICE && merged.lang == Lang.AR, "cat=${merged.category} lang=${merged.lang}")
         step("3_summary_ar", merged.summary.contains("Ahmed") || merged.summary.contains("رسائل"), merged.summary)
 
-        // 4. No auto-send exists at all (owner directive 2026-12-03 03:18): the configuration carries no auto
-        // switch, so no setting, toggle or pipeline can make the app send by itself.
-        val autoFields = AgentConfig::class.java.declaredFields.map { it.name }.filter { it.startsWith("auto") }
-        step("4_no_autosend_path", autoFields.isEmpty(), "auto_fields=$autoFields")
+        // 4. No GENERAL auto-send exists (directive 03:18): no "autoEnabled"-style general switch. The only
+        // automatic path is hard-scoped to WhatsApp Business (directive 03:51) and defaults OFF with an empty list.
+        val generalAuto = AgentConfig::class.java.declaredFields.map { it.name }.filter { it in listOf("autoEnabled", "autoDailyMax", "autoGapMinutes") }
+        val dflt = AgentConfig()
+        step("4_no_general_autosend", generalAuto.isEmpty() && !dflt.businessAutoEnabled && dflt.businessAutoAllowlist.isEmpty(),
+            "general_auto=$generalAuto business_auto_default=off,empty")
 
         // 5. Even fully enabled and allowlisted, a draft the owner has not approved can never leave the phone.
         val unapproved = gate.send(merged, cfg, T0 + 30_000, sender)

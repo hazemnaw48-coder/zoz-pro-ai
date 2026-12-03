@@ -148,7 +148,7 @@ class MainActivity : ComponentActivity() {
             }
             Text(if (access) "إذن الوصول للإشعارات: ممنوح" else "إذن الوصول للإشعارات: غير ممنوح، لا يمكن الالتقاط")
             if (!access) Button(onClick = onAccess) { Text("فتح إعدادات إذن الإشعارات") }
-            Text("الرد التلقائي: معطّل نهائيًا، الإرسال فقط بزر تأكيدك")
+            Text("التلقائي للأعمال: " + (if (cfg.businessAutoEnabled) "مفعّل للقائمة المسموحة فقط" else "متوقف") + " — واتساب العادي يدوي فقط")
             Text("عناصر محفوظة: ${st.savedItems}")
             Text("تحتاج مراجعتك يدويًا: ${st.needsReview}")
             Text("ردود أُرسلت آخر 24 ساعة: ${st.sentLast24h}")
@@ -240,6 +240,7 @@ class MainActivity : ComponentActivity() {
     private fun SettingsScreen(cfg: AgentConfig, onChange: (AgentConfig) -> Unit, onWipe: () -> Unit) {
         var newName by remember { mutableStateOf("") }
         var newAllowed by remember { mutableStateOf("") }
+        var newBizAllowed by remember { mutableStateOf("") }
         var confirmWipe by remember { mutableStateOf(false) }
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("التطبيقات", style = MaterialTheme.typography.titleMedium)
@@ -259,9 +260,15 @@ class MainActivity : ComponentActivity() {
                 Text(if (cfg.replyEnabled) "الإرسال اليدوي بضغطة: مفعّل" else "الإرسال اليدوي بضغطة: متوقف")
                 Switch(checked = cfg.replyEnabled, onCheckedChange = { onChange(cfg.copy(replyEnabled = it)) })
             }
+            Text("الرد التلقائي في واتساب للأعمال فقط، وبحدود: كل ٥ دقائق للمحادثة، ٦ في الساعة، ٢٠ في اليوم. واتساب العادي لا رد تلقائي فيه أبدًا.")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("الرد التلقائي: معطّل نهائيًا. لا يُرسل أي رد إلا بعد ضغطك زر التأكيد.")
+                Text(if (cfg.businessAutoEnabled) "التلقائي للأعمال: مفعّل للقائمة أدناه فقط" else "التلقائي للأعمال: متوقف (الافتراضي)")
+                Switch(checked = cfg.businessAutoEnabled, onCheckedChange = { onChange(cfg.copy(businessAutoEnabled = it)) })
             }
+            Text("محادثات الأعمال المسموح بالرد التلقائي عليها (الاسم كما يظهر في الإشعار).")
+            cfg.businessAutoAllowlist.forEach { n -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text(n); OutlinedButton(onClick = { onChange(cfg.copy(businessAutoAllowlist = cfg.businessAutoAllowlist - n)) }) { Text("إزالة") } } }
+            OutlinedTextField(value = newBizAllowed, onValueChange = { newBizAllowed = it }, label = { Text("اسم محادثة أعمال") })
+            Button(onClick = { if (newBizAllowed.isNotBlank()) { onChange(cfg.copy(businessAutoAllowlist = cfg.businessAutoAllowlist + newBizAllowed.trim())); newBizAllowed = "" } }) { Text("سماح بهذه المحادثة") }
             Text("المحادثات الفردية المسموح بالرد عليها (اسم المحادثة كما في واتساب). لا رد على المجموعات أبدًا.")
             cfg.replyWhitelist.forEach { n -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text(n); OutlinedButton(onClick = { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist - n)) }) { Text("إزالة") } } }
             OutlinedTextField(value = newAllowed, onValueChange = { newAllowed = it }, label = { Text("اسم محادثة مسموحة") })
@@ -306,7 +313,7 @@ class MainActivity : ComponentActivity() {
             Text("الإصدار: $version")
             Text("الالتقاط: " + (if (cfg.captureEnabled) "يعمل" else "متوقف"))
             Text("الرد اليدوي: " + (if (cfg.replyEnabled) "مفعّل" else "متوقف"))
-            Text("الرد التلقائي: معطّل نهائيًا")
+            Text("التلقائي للأعمال: " + (if (cfg.businessAutoEnabled) "مفعّل" else "متوقف"))
             Text("آخر إشعار واتساب وصل أثناء تشغيل الخدمة: " + fmt(rt.lastNotificationMs))
             Text("إجراءات الرد الحية المحفوظة في الذاكرة: ${ReplyDispatcher.liveCount()}")
             Text("آخر خطأ داخلي: " + (rt.lastError ?: "لا يوجد"))

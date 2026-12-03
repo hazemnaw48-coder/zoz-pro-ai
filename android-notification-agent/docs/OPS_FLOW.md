@@ -5,7 +5,7 @@ What `OperationalFlowTest` proves end to end on synthetic data, in CI, with each
 1. Capture: a raw WhatsApp notification becomes a stored entry.
 2. Grouping: a second message in the same chat inside the 60s window merges into the same draft.
 3. Classification: category + language, and an Arabic summary from the merged messages.
-4. No auto-send path exists (owner directive 2026-12-03 03:18): `AgentConfig` has no auto field, so no setting can make the app send by itself.
+4. No GENERAL auto-send path exists (directive 03:18): no `autoEnabled`-style switch. The only automatic path is hard-scoped to WhatsApp Business (directive 03:51), OFF by default with an empty allowlist; proven in `AutoReplyTest` (Business sends for allowlisted safe chats only, ordinary WhatsApp can never take it, sensitive blocked, no repeats).
 5. Even fully enabled and allowlisted, an unapproved draft can never send: `BLOCKED_NOT_APPROVED`, logged without text.
 6. Owner approval, then send through `ReplyGate` only: `SENT` via the injected sender; attempt logged without the reply text.
 7. Groups: stored for review, reply always `BLOCKED_GROUP`.

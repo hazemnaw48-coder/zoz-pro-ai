@@ -135,7 +135,9 @@ class SettingsStore(private val file: File) {
             retentionDays = kv["retention"]?.toIntOrNull()?.coerceIn(1, 90) ?: 7,
             replyEnabled = kv["reply"] == "1",
             templates = (kv["tpl"] ?: "").split('\u001F').mapNotNull { x -> val i = x.indexOf('\u001E'); if (i > 0) Codec.unesc(x.substring(0, i)) to Codec.unesc(x.substring(i + 1)) else null }.toMap(),
-            replyWhitelist = (kv["replyList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet()
+            replyWhitelist = (kv["replyList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet(),
+            businessAutoEnabled = kv["bizAuto"] == "1",
+            businessAutoAllowlist = (kv["bizAutoList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet()
         )
     }
 
@@ -148,6 +150,8 @@ class SettingsStore(private val file: File) {
             "retention=" + c.retentionDays,
             "reply=" + if (c.replyEnabled) "1" else "0",
             "replyList=" + c.replyWhitelist.joinToString("\u001F") { Codec.esc(it) },
+            "bizAuto=" + if (c.businessAutoEnabled) "1" else "0",
+            "bizAutoList=" + c.businessAutoAllowlist.joinToString("\u001F") { Codec.esc(it) },
             "tpl=" + c.templates.entries.joinToString("\u001F") { Codec.esc(it.key) + "\u001E" + Codec.esc(it.value) }
         ).joinToString("\n")
         file.writeText(text, Charsets.UTF_8)
