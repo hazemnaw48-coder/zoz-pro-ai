@@ -1497,6 +1497,10 @@ Deno.serve(async (req: Request) => {
   let u=await owner(req);
   if(!u && intakeActions.includes(action))u=await intakeAuth(req);
   if(!u)return fail("Owner authentication or a valid approved-center token is required.",401);
+  // Autonomy stop, default-deny: while paused every action except the read-only ones below is refused
+  // (uploads, privacy/metadata changes, calendar generation, intake writes, research that spends quota).
+  const PAUSE_READ_ONLY=["ai_status","managed_channels","managed_channel_dashboard","automation_history","managed_political_news_list","managed_channel_snapshots","intake_status","intake_list","intake_source_list","studio_list","vidiq_status","vidiq_accounts_status","vidiq_research_runs","analytics","videos","video_analytics","history","recommendations","content_calendar"];
+  if(!PAUSE_READ_ONLY.includes(action)){const stop=await autonomyStopReason(u.id);if(stop)return json({ok:false,paused:true,blocked:stop,action},423);}
   if(action==="ai_status"){const keys=[["zoz_pro_primary","GEMINI_API_KEY"],["zoz_now","GEMINI_API_KEY_ZOZ_NOW"],["zoz_manager","GEMINI_API_KEY_ZOZ_MANAGER"],["zoz_hazem","GEMINI_API_KEY_ZOZ_HAZEM"]].filter(([slot,name])=>Boolean(Deno.env.get(name)));return json({ok:true,claude_configured:Boolean(Deno.env.get("ANTHROPIC_API_KEY")||Deno.env.get("CLAUDE_API_KEY")),gemini_configured:keys.length>0,gemini_available_keys_count:keys.length,gemini_key_slots:keys.map(([slot])=>slot),gemini_model:"gemini-3.5-flash-lite",fallback:"local-template",note:"الأسماء فقط؛ لا تُعرض قيم الأسرار. تُجرّب المفاتيح بالتتابع عند فشل الطلب."});}
   if(action==="managed_channels")return await listManagedChannels(u);
   if(action==="managed_channel_dashboard")return await managedChannelDashboard(u);
