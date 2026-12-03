@@ -35,6 +35,7 @@ async function generate(name:string,purpose:string,meta:any,platform:string,scre
  "Implement requirements and workflows with functional local state, create/edit/delete/search/filter/navigation where appropriate, mobile-first Arabic RTL design, accessible labels and responsive layout. Use no new dependencies, no external CDN, no secrets, no eval, no dangerouslySetInnerHTML.",
  "The backend credentials and schema are not supplied. Do not pretend data is server-persisted or real customer operations; show a clear development/local-data indicator and document exact backend/RLS integrations still needed. No fake API or hard-coded claims of production.",
  "Return strict JSON only with exactly two files: {\"files\":[{\"path\":\"src/App.tsx\",\"content\":\"...\"},{\"path\":\"src/style.css\",\"content\":\"...\"}]}. No markdown. Each file <=25000 chars.",
+ "src/App.tsx MUST end with a default export of the root component (export default function App or export default App); the product scaffold main.tsx does import App from './App'. Responses without a default export are rejected before commit.",
  "Name: "+clean(name,100),"Platform: "+clean(platform,30),"Problem: "+clean(purpose,1200),
  "Audience: "+clean(meta.audience,500),"Feature requirements: "+clean(meta.requested_features,4000),
  "Visual direction: "+clean(meta.visual_direction,1000),"Integrations: "+clean(meta.integrations,1200),
@@ -54,7 +55,11 @@ async function generate(name:string,purpose:string,meta:any,platform:string,scre
      const path=String(x.path||""),content=String(x.content||"");
      if(["src/App.tsx","src/style.css"].includes(path)&&content.trim()&&content.length<=25000)files.push({path,content});
     }
-    if(files.length===2&&files.some(x=>x.path==="src/App.tsx")&&files.some(x=>x.path==="src/style.css"))return {files,model};
+    if(files.length===2&&files.some(x=>x.path==="src/App.tsx")&&files.some(x=>x.path==="src/style.css")){
+     const app=files.find(x=>x.path==="src/App.tsx");
+     if(/export\s+default/.test(String(app.content)))return {files,model};
+     last="codegen_contract_violation_no_default_export";continue;
+    }
     last="required_source_files_missing";
    }catch(e){last=clean(e instanceof Error?e.message:"generation_failed",160);}
   }

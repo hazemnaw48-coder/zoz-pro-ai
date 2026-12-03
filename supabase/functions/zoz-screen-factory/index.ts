@@ -172,6 +172,14 @@ async function executeJob(admin:any,url:string,auth:string,jobId:string,projectI
  if(["succeeded","failed","cancelled","awaiting_owner_approval"].includes(String(job.status)))return {ok:false,error:"job_not_claimable",status:job.status};
  if(job.status==="running"&&!leaseExpired(job,now))return {ok:false,error:"job_not_claimable",status:job.status,lease:job.result?.lease||null};
  if(job.status==="queued"&&job.result?.next_retry_at&&Date.parse(job.result.next_retry_at)>now.getTime())return {ok:false,error:"job_not_claimable",status:"queued",next_retry_at:job.result.next_retry_at};
+ // Sequential build gate: the factory workflow cancels an in-progress run for the same branch+product
+ // (concurrency group native-product-<ref>-<product_key>, cancel-in-progress). Never start a writer
+ // call for one screen while a sibling job of this project still owns a live build.
+ if(String(job.result?.phase||"")!=="building"){
+  const {data:siblings}=await admin.from("zoz_pro_screen_factory_jobs").select("id,result").eq("owner_id",OWNER).eq("project_id",projectId).eq("status","running").neq("id",job.id).limit(25);
+  const live=(siblings||[]).find((x:any)=>x.result?.phase==="building"&&x.result?.lease?.expires_at&&Date.parse(String(x.result.lease.expires_at))>now.getTime());
+  if(live)return {ok:false,error:"build_in_progress",gated:true,blocking_job_id:live.id,status:job.status};
+ }
  const {data:claimed}=await admin.from("zoz_pro_screen_factory_jobs").update({status:"running",started_at:now.toISOString(),error_code:null,error_message:null,result:{...(job.result||{}),lease:leaseState(now,workerId),phase:"source_write",attempt_started_at:now.toISOString()}}).eq("id",job.id).eq("owner_id",OWNER).in("status",["awaiting_code_adapter","queued","running"]).select("id").maybeSingle();
  if(!claimed)return {ok:false,error:"job_not_claimable",status:job.status};
  const {data:screen,error:screenError}=await admin.from("zoz_pro_screen_factory_screens").select("id,screen_key,title_ar,source_file_path,specification,data_contract,acceptance_criteria,implementation_status").eq("owner_id",OWNER).eq("id",job.screen_id).maybeSingle();
