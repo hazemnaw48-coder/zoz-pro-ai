@@ -1,0 +1,65 @@
+package com.zozpro.flowbridge.notif
+
+import java.io.File
+import java.security.MessageDigest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Guards that existing behavior and permissions are untouched and the new module cannot act or send. */
+class PreservationTest {
+    private val main = File("src/main")
+    private fun sha(f: File) = MessageDigest.getInstance("SHA-256").digest(f.readBytes()).joinToString("") { "%02x".format(it) }
+    private val manifest get() = File(main, "AndroidManifest.xml").readText()
+
+    @Test fun accessibilityServiceAndConfigAreByteIdenticalToMain() {
+        assertEquals("b8a4aae9c36533d04b0bd41908f7e0ae30f18f9cd49c2f23df85eb7e45e10e3b", sha(File(main, "java/com/zozpro/flowbridge/FlowAutomationService.kt")))
+        assertEquals("c2a60922b9a2f3769ec9f2a798d12310886351830d258a088c7f4d6b9babb0ec", sha(File(main, "res/xml/zoz_flow_accessibility.xml")))
+    }
+
+    @Test fun permissionsAreExactlyTheOriginalFour() {
+        val perms = Regex("<uses-permission android:name=\"([^\"]+)\"").findAll(manifest).map { it.groupValues[1] }.toSet()
+        assertEquals(
+            setOf(
+                "android.permission.INTERNET", "android.permission.MANAGE_EXTERNAL_STORAGE",
+                "android.permission.ACCESS_NETWORK_STATE", "android.permission.POST_NOTIFICATIONS",
+            ),
+            perms,
+        )
+    }
+
+    @Test fun accessibilityServiceDeclarationIsStillThereUnchanged() {
+        assertTrue(manifest.contains("android:name=\".FlowAutomationService\""))
+        assertTrue(manifest.contains("android:resource=\"@xml/zoz_flow_accessibility\""))
+        assertTrue(manifest.contains("android:label=\"ZOZ App Control 0.9.10\""))
+    }
+
+    @Test fun listenerServiceIsDeclaredWithItsBindPermissionOnly() {
+        val block = manifest.substringAfter("android:name=\".notif.NotificationViewerService\"").substringBefore("</service>")
+        assertTrue(block.contains("android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\""))
+        assertTrue(block.contains("android.service.notification.NotificationListenerService"))
+        assertEquals(1, Regex("BIND_NOTIFICATION_LISTENER_SERVICE").findAll(manifest).count())
+    }
+
+    @Test fun manifestIsValidXmlWithNoLiteralBackslashN() {
+        assertFalse(manifest.contains("\\n"))
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File(main, "AndroidManifest.xml"))
+        assertEquals("manifest", doc.documentElement.tagName)
+        val services = doc.getElementsByTagName("service").length
+        assertEquals(2, services)
+    }
+
+    @Test fun newModuleHasNoNetworkSendOrAccessibilityCode() {
+        val banned = listOf(
+            "java.net", "HttpURLConnection", "okhttp", "Socket", "WorkManager", "sendTextMessage", "SmsManager",
+            "AccessibilityService", "AccessibilityNodeInfo", "performAction", "dispatchGesture", "cancelNotification",
+            "snoozeNotification", "Intent.ACTION_SEND", "ACTION_SENDTO", "RemoteInput", "PendingIntent", "startActivity(Intent.createChooser",
+        )
+        File(main, "java/com/zozpro/flowbridge/notif").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
+            val body = f.readText().lines().filter { l -> !l.trimStart().startsWith("*") && !l.trimStart().startsWith("//") && !l.trimStart().startsWith("/*") }.joinToString("\n")
+            banned.forEach { b -> assertFalse("${f.name} contains $b", body.contains(b)) }
+        }
+    }
+}
