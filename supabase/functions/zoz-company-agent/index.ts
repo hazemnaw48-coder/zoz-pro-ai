@@ -1,5 +1,11 @@
 // Reconciled deployed source snapshot: zoz-company-agent v70 (downloaded 2026-12-03 via Supabase Management API, project oxyzxbkwhafzaztraowc).
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
+import {
+  DIGEST_OPERATION, executeDepartmentDigest, operationForAgentKey,
+  readDispatch, buildDispatchLease, mergeDispatch, heartbeatPatch,
+  computeBackoffMs, attemptsExhausted, staleRecoveryExhausted,
+  notBeforeQueueFilter, leaseGuardFilter, DEAD_LETTER_PREFIX
+} from "./department_executions.ts";
 
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -677,6 +683,7 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
   const agents = await cachedRest("zoz_pro_company_agents?status=eq.active&select=id,agent_key,department_id");
   const deptIdByKey = new Map((Array.isArray(departments) ? departments : []).map((x:any) => [String(x.department_key), x.id]));
   const agentIdByDept = new Map((Array.isArray(agents) ? agents : []).map((x:any) => [String(x.department_id), x.id]));
+  const agentKeyByDept = new Map((Array.isArray(agents) ? agents : []).map((x:any) => [String(x.department_id), String(x.agent_key || "")]));
   const normalizeHandoffTopic = (value: unknown) =>
     String(value || "").trim().toLocaleLowerCase("ar")
       .replace(/[؟?!.,،؛:]+/g, "").replace(/\s+/g, " ");
@@ -761,6 +768,13 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
       const requestedExecution = h.execution && typeof h.execution === "object" &&
         clean(h.execution.operation, 80) === "create_content_script" && deptKey === "content"
         ? h.execution : null;
+      // Non-content departments accept their one registered internal operation
+      // (record_department_digest); anything else is stripped, never executed.
+      const targetAgentKey = agentKeyByDept.get(String(departmentId)) || "";
+      const digestExecution = !requestedExecution && targetAgentKey && targetAgentKey !== "content_producer" &&
+        h.execution && typeof h.execution === "object" &&
+        clean(h.execution.operation, 80) === operationForAgentKey(targetAgentKey)
+        ? { operation: DIGEST_OPERATION } : null;
       const contentWorkKey = requestedExecution
         ? clean(requestedExecution.channel_id, 40) + "|" + normalizeHandoffTopic(requestedExecution.topic || title)
         : "";
@@ -814,7 +828,8 @@ async function seedAcceptedCompanyHandoffs(owner: string, throttle = false) {
                   topic: clean(h.execution.topic || title, 240), mode: h.execution.mode === "long" ? "long" : "short",
                   duration_seconds: Math.max(20, Math.min(180, Number(h.execution.duration_seconds) || 45)),
                   ...(companyProjectMemoryKey(h.execution.project_key || h.project_key) ? { project_key: clean(h.execution.project_key || h.project_key, 80) } : {})
-                } } : {})
+                } } : {}),
+            ...(digestExecution ? { execution: digestExecution } : {})
           },
           expected_output: "مخرج عملي داخلي قابل للفحص مع أدلة التنفيذ واختبارات القبول والاعتماديات.",
           priority: Math.max(1, Math.min(1000, Number(parent.priority || 100) + index + 1)),
@@ -892,6 +907,7 @@ async function executeCompanyDepartmentAction(owner:string,agent:any,task:any,ct
   const input=task?.input&&typeof task.input==="object"?task.input:{};
   const e=input.execution&&typeof input.execution==="object"?input.execution:null;
   if(!e)return {requested:false,status:"not_requested"};
+  if(clean(e.operation,80)===DIGEST_OPERATION)return await executeDepartmentDigest({rest,clean},{owner,agent,task,ctx});
   if(clean(e.operation,80)!=="create_content_script")return {requested:true,status:"blocked",error:"operation_not_allowlisted"};
   if(agent?.agent_key!=="content_producer")return {requested:true,status:"blocked",error:"operation_requires_content_producer"};
   if(task?.approval_required!==false||input.external_actions_authorized===true)return {requested:true,status:"blocked",error:"internal_draft_requires_non_external_task"};
@@ -1628,43 +1644,72 @@ Deno.serve(async (req: Request) => {
     if (action === "run_next") {
       const staleCutoff=new Date(Date.now()-20*60*1000).toISOString();
       const staleTasks=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running&updated_at=lt."+encodeURIComponent(staleCutoff)+"&select=id,input&order=updated_at.asc&limit=5");
-      let recoveredStale=0;
+      let recoveredStale=0, deadLettered=0;
       for(const stale of (Array.isArray(staleTasks)?staleTasks:[])){
-        const staleInput=stale.input&&typeof stale.input==="object"?stale.input:{},retries=Number(staleInput._system_retry_recovery_count||0);if(retries>=2)continue;
+        const staleInput=stale.input&&typeof stale.input==="object"?stale.input:{},retries=Number(staleInput._system_retry_recovery_count||0);
+        if(staleRecoveryExhausted(retries)){
+          await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&task_id=eq."+encodeURIComponent(stale.id)+"&status=eq.running",{method:"PATCH",body:JSON.stringify({status:"failed",finished_at:new Date().toISOString(),error_summary:DEAD_LETTER_PREFIX+"stale_recovery_exhausted"})});
+          const dead=await rest("zoz_pro_company_tasks?id=eq."+encodeURIComponent(stale.id)+"&owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({status:"failed",error_message:DEAD_LETTER_PREFIX+"stale_recovery_exhausted",completed_at:new Date().toISOString(),updated_at:new Date().toISOString()})});
+          if(Array.isArray(dead)&&dead.length===1)deadLettered++;
+          continue;
+        }
         await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&task_id=eq."+encodeURIComponent(stale.id)+"&status=eq.running",{method:"PATCH",body:JSON.stringify({status:"failed",finished_at:new Date().toISOString(),error_summary:"stale_execution_recovered_after_20_minutes"})});
         const recovered=await rest("zoz_pro_company_tasks?id=eq."+encodeURIComponent(stale.id)+"&owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running",{method:"PATCH",headers:{Prefer:"return=representation"},body:JSON.stringify({status:"queued",started_at:null,completed_at:null,error_message:null,result:null,input:{...staleInput,_system_retry_recovery_count:retries+1},updated_at:new Date().toISOString()})});
         if(Array.isArray(recovered)&&recovered.length===1)recoveredStale++;
       }
       const managedAppWorker = await runManagedAppCommands(owner);
-      if (managedAppWorker.processed > 0) return reply({ok:true,ran:true,operation:"managed_app_control_worker",managed_app_worker:managedAppWorker,company_task_queue_deferred_to_next_cycle:true,recovered_stale_tasks:recoveredStale});
+      if (managedAppWorker.processed > 0) return reply({ok:true,ran:true,operation:"managed_app_control_worker",managed_app_worker:managedAppWorker,company_task_queue_deferred_to_next_cycle:true,recovered_stale_tasks:recoveredStale,dead_lettered_tasks:deadLettered});
       const handoffDispatch = await seedAcceptedCompanyHandoffs(owner, true);
-      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) + "&status=eq.queued&department_id=not.is.null&select=*&order=priority.asc,created_at.asc&limit=1"); // department_id=not.is.null: a queued task without a department made the next query use department_id=eq.null (HTTP 400) every minute and blocked the queue
+      const queued = await rest("zoz_pro_company_tasks?owner_id=eq." + encodeURIComponent(owner) + "&status=eq.queued&department_id=not.is.null" + notBeforeQueueFilter(new Date().toISOString()) + "&select=*&order=priority.asc,created_at.asc&limit=5"); // department_id=not.is.null: a queued task without a department made the next query use department_id=eq.null (HTTP 400) every minute and blocked the queue; not_before hides tasks in dispatch backoff
       if (!Array.isArray(queued) || !queued.length) {
         const reviewResponse = await reviewNextPendingTask(owner);
         const reviewData = await reviewResponse.clone().json().catch(() => ({}));
         if (reviewData?.ran || !scheduled) return reviewResponse;
         return await runProductionBridge(owner, scheduledToken);
       }
-      const task = queued[0];
-      // Route to an explicitly assigned active agent first; fall back to the single active department agent.
-      const agents = await rest(task.assigned_agent_id
-        ? "zoz_pro_company_agents?id=eq." + encodeURIComponent(task.assigned_agent_id) + "&department_id=eq." + encodeURIComponent(task.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&limit=1"
-        : "zoz_pro_company_agents?department_id=eq." + encodeURIComponent(task.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&order=created_at.asc&limit=2");
-      const agent = Array.isArray(agents) && agents.length === 1 ? agents[0] : null;
-      if (!agent) return reply({ ok: false, ran: false, error: "No active agent configured for this department or assigned agent does not belong to it", task_id: task.id }, 409);
-      // Provider availability is handled by a zero-cost fallback; no Gemini permission gate.
-      const geminiTool: any[] = [];
-
-      const claimRows = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.queued", {
-        method: "PATCH",
-        headers: { Prefer: "return=representation" },
-        body: JSON.stringify({ status: "running", assigned_agent_id: agent.id, started_at: new Date().toISOString(), updated_at: new Date().toISOString() })
-      });
-      if (!Array.isArray(claimRows) || claimRows.length !== 1) {
-        return reply({ ok: false, ran: false, error: "Task was already claimed by another worker; retry safely." }, 409);
+      // Pick the first runnable task; unroutable tasks are backed off (and
+      // dead-lettered after DISPATCH_MAX_ATTEMPTS) instead of blocking the head
+      // of the queue forever, and a claim conflict rotates to the next task.
+      let task: any = null;
+      let agent: any = null;
+      let lease = buildDispatchLease(null, Date.now());
+      for (const candidate of queued) {
+        // Route to an explicitly assigned active agent first; fall back to the single active department agent.
+        const candidateAgents = await rest(candidate.assigned_agent_id
+          ? "zoz_pro_company_agents?id=eq." + encodeURIComponent(candidate.assigned_agent_id) + "&department_id=eq." + encodeURIComponent(candidate.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&limit=1"
+          : "zoz_pro_company_agents?department_id=eq." + encodeURIComponent(candidate.department_id) + "&status=eq.active&select=id,agent_key,name_ar,role_title,mission,autonomy_level&order=created_at.asc&limit=2");
+        const candidateAgent = Array.isArray(candidateAgents) && candidateAgents.length === 1 ? candidateAgents[0] : null;
+        if (!candidateAgent) {
+          const priorDispatch = readDispatch(candidate.input);
+          const routeFailures = priorDispatch.attempts + 1;
+          if (attemptsExhausted(routeFailures)) {
+            await rest("zoz_pro_company_tasks?id=eq." + encodeURIComponent(candidate.id) + "&owner_id=eq." + owner + "&status=eq.queued", { method: "PATCH", body: JSON.stringify({ status: "failed", error_message: DEAD_LETTER_PREFIX + "no_active_agent_for_department", updated_at: new Date().toISOString() }) });
+            deadLettered++;
+          } else {
+            await rest("zoz_pro_company_tasks?id=eq." + encodeURIComponent(candidate.id) + "&owner_id=eq." + owner + "&status=eq.queued", { method: "PATCH", body: JSON.stringify({ input: mergeDispatch(candidate.input, { ...priorDispatch, attempts: routeFailures, not_before: new Date(Date.now() + computeBackoffMs(routeFailures)).toISOString(), last_error: "no_active_agent_for_department" }), error_message: "no_active_agent_for_department", updated_at: new Date().toISOString() }) });
+          }
+          continue;
+        }
+        const candidateLease = buildDispatchLease(candidate.input, Date.now());
+        const claimRows = await rest("zoz_pro_company_tasks?id=eq." + candidate.id + "&owner_id=eq." + owner + "&status=eq.queued", {
+          method: "PATCH",
+          headers: { Prefer: "return=representation" },
+          body: JSON.stringify({ status: "running", assigned_agent_id: candidateAgent.id, started_at: new Date().toISOString(), updated_at: new Date().toISOString(), input: mergeDispatch(candidate.input, candidateLease) })
+        });
+        if (!Array.isArray(claimRows) || claimRows.length !== 1) {
+          continue; // claimed by another worker; rotate to the next queued task
+        }
+        task = claimRows[0];
+        agent = candidateAgent;
+        lease = candidateLease;
+        break;
+      }
+      if (!task || !agent) {
+        return reply({ ok: false, ran: false, error: "No runnable queued task right now; unroutable tasks were backed off or dead-lettered", dead_lettered_tasks: deadLettered, recovered_stale_tasks: recoveredStale }, 409);
       }
 
       let executorContext: any = { runtime: "zoz-company-agent-v44", agent_key: agent.agent_key, available_tools: [], unavailable_tools: [], evidence: [], data: {}, safety: { external_actions_performed: false } };
+      await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.running" + leaseGuardFilter(lease), { method: "PATCH", body: JSON.stringify(heartbeatPatch(task.input, lease, new Date().toISOString())) }).catch(() => null);
       try {
         executorContext = await loadDepartmentToolContext(owner, agent, task);
       } catch (toolError) {
@@ -1753,7 +1798,7 @@ Deno.serve(async (req: Request) => {
         "No paid services and no Make dependency. External integrations are not implicitly callable from this worker.",
         "All public, financial, account, destructive and customer-facing actions require explicit owner approval. Do all reversible analysis, planning, calculations, drafting and internal QA autonomously.",
         "Self-check the deliverable for completeness, internal consistency, evidence versus assumptions, feasibility without recurring cost, and measurable acceptance criteria.",
-        "Return JSON with keys: summary, customer_result (a complete customer-safe direct answer in Arabic, 250+ characters; do not include internal diagnostics or say a task was completed unless evidence proves it), deliverable_markdown (complete useful deliverable, 500+ characters for substantive service requests), evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data. For MEHWAR customer tasks, finish a customer-usable text answer autonomously when no external/file production is required; if an actual external action, video/content production, or paid file delivery is required, set requires_owner_approval=true and explain the next step in customer_result.",
+        "Return JSON with keys: summary, customer_result (a complete customer-safe direct answer in Arabic, 250+ characters; do not include internal diagnostics or say a task was completed unless evidence proves it), deliverable_markdown (complete useful deliverable, 500+ characters for substantive service requests), evidence_needed, next_steps (array), risks (array), requires_owner_approval (boolean), success_metrics (array), handoffs (array of {department_key,task_title,reason,project_key?,execution?:{operation,channel_id,topic,mode,duration_seconds}}), project_checkpoint? ({current_state,accepted_specs,completed_work,open_blockers,next_exact_action}), quality_check ({completeness,consistency,evidence,feasibility}). For content_producer handoffs, set execution only to create_content_script with an exact active channel and topic from supplied data. For other departments, set execution only to {operation:record_department_digest} with no extra fields when the receiving department should record a verified operational digest; never invent other operations. For MEHWAR customer tasks, finish a customer-usable text answer autonomously when no external/file production is required; if an actual external action, video/content production, or paid file delivery is required, set requires_owner_approval=true and explain the next step in customer_result.",
         "Task title: " + task.title,
         "Task description: " + task.objective,
         "Task input: " + JSON.stringify(task.input || {}),
@@ -1788,6 +1833,7 @@ Deno.serve(async (req: Request) => {
         }
 
         // Execute the allow-listed internal action only after the agent has produced a valid deliverable.
+        await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.running" + leaseGuardFilter(lease), { method: "PATCH", body: JSON.stringify(heartbeatPatch(task.input, lease, new Date().toISOString())) }).catch(() => null);
         departmentExecution = await executeCompanyDepartmentAction(owner, agent, task, executorContext, req, scheduledToken);
         output.requires_owner_approval = task.approval_required === false &&
           task.input?.external_actions_authorized !== true &&
@@ -1805,10 +1851,15 @@ Deno.serve(async (req: Request) => {
 
         const mainFinished = new Date().toISOString();
         // Persist the primary work before the peer review, so a reviewer timeout cannot lose the deliverable.
-        await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner, {
+        // Lease guard: a recovered duplicate worker must not overwrite the current lease holder's state.
+        const primarySave = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease) + "&select=id", {
           method: "PATCH",
+          headers: { Prefer: "return=representation" },
           body: JSON.stringify({ status: "awaiting_owner", result: output, updated_at: mainFinished })
         });
+        if (!Array.isArray(primarySave) || primarySave.length !== 1) {
+          return reply({ ok: false, ran: true, task_id: task.id, error: "dispatch_lease_lost_before_primary_save", status: "conflict" }, 409);
+        }
         await rest("zoz_pro_agent_runs?id=eq." + run.id + "&owner_id=eq." + owner, {
           method: "PATCH",
           body: JSON.stringify({
@@ -1925,8 +1976,9 @@ Deno.serve(async (req: Request) => {
         if (autoAccepted) {
           output.owner_review = { decision: "accepted", decision_source: "independent_peer_review", reviewed_at: finalSavedAt };
         }
-        await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner, {
+        const finalSave = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease) + "&select=id", {
           method: "PATCH",
+          headers: { Prefer: "return=representation" },
           body: JSON.stringify({
             status: autoAccepted ? "completed" : (!executionOkay ? "blocked" : "awaiting_owner"),
             result: output,
@@ -1936,6 +1988,9 @@ Deno.serve(async (req: Request) => {
             updated_at: finalSavedAt
           })
         });
+        if (!Array.isArray(finalSave) || finalSave.length !== 1) {
+          return reply({ ok: false, ran: true, task_id: task.id, error: "dispatch_lease_lost_before_final_save", status: "conflict" }, 409);
+        }
         const handoffDispatch = autoAccepted ? await seedAcceptedCompanyHandoffs(owner) : { created: 0, existing: 0, skipped: 0, tasks: [] };
 
         return reply({
@@ -1950,17 +2005,28 @@ Deno.serve(async (req: Request) => {
           department_action: departmentExecution,
           durable_memory_checkpoint: durableMemoryResult,
           handoff_dispatch: handoffDispatch,
+          recovered_stale_tasks: recoveredStale,
+          dead_lettered_tasks: deadLettered,
+          dispatch_lease: { attempts: lease.attempts, lease_expires_at: lease.lease_expires_at },
           output
         });
       } catch (error) {
         const now = new Date().toISOString();
         const message = clean(error instanceof Error ? error.message : error, 500);
         const taskWasSaved = Boolean(output && typeof output === "object" && clean(output.summary, 1200));
-        await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner, {
+        // Retry with exponential backoff while dispatch attempts remain; the
+        // task goes to dead-letter (terminal failed) only after exhaustion.
+        const failedAttempts = lease.attempts;
+        const retryable = !taskWasSaved && !attemptsExhausted(failedAttempts);
+        const retryNotBefore = retryable ? new Date(Date.now() + computeBackoffMs(failedAttempts)).toISOString() : null;
+        await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease), {
           method: "PATCH",
           body: JSON.stringify(taskWasSaved
             ? { status: "awaiting_owner", updated_at: now }
-            : { status: "failed", updated_at: now, error_message: message })
+            : (retryable
+              ? { status: "queued", started_at: null, updated_at: now, error_message: message,
+                  input: mergeDispatch(task.input, { ...lease, lease_token: null, lease_expires_at: null, heartbeat_at: null, not_before: retryNotBefore, last_error: clean(message, 260) }) }
+              : { status: "failed", updated_at: now, error_message: DEAD_LETTER_PREFIX + "execution_attempts_exhausted: " + clean(message, 220) }))
         });
         if (run?.id) {
           await rest("zoz_pro_agent_runs?id=eq." + run.id + "&owner_id=eq." + owner, {
