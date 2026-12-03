@@ -121,7 +121,8 @@ async function generateScreenSource(project, screen) {
     "Screen title: " + screen.title_ar,
     "Screen specification: " + JSON.stringify(screen.specification || {}),
     "Screen acceptance criteria: " + JSON.stringify(screen.acceptance_criteria || {}),
-    "The literal Arabic title of this screen MUST appear in the rendered UI (the smoke test greps the bundle for it)."
+    "The literal Arabic title of this screen MUST appear in the rendered UI (the smoke test greps the bundle for it).",
+    "src/App.tsx MUST end with a default export of the root component (export default function App or export default App); the scaffold main.tsx does import App from './App'."
   ].join("\n\n");
   let r = null, lastModelError = "model_unavailable";
   for (const model of ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) { // same list as the deployed writer adapter
@@ -143,6 +144,8 @@ async function generateScreenSource(project, screen) {
     if (["src/App.tsx", "src/style.css"].includes(String(x.path)) && String(x.content || "").trim() && String(x.content).length <= 25000) files.push({ path: x.path, content: String(x.content) });
   }
   if (files.length !== 2) throw new Error("required_source_files_missing");
+  const app = files.find(f => f.path === "src/App.tsx");
+  if (!/export\s+default/.test(app.content)) throw new Error("codegen_contract_violation: App.tsx has no default export (pre-commit validation)");
   return { files, model: "gemini-3.8-flash-or-fallback" };
 }
 
