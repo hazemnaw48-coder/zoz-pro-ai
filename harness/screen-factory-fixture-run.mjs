@@ -351,6 +351,7 @@ async function main() {
     note("enqueued", { job: rows[0].id, screen: s.screen_key, idempotency_key: idem });
   }
 
+  const deadline = Date.now() + (SCREEN_COUNT > 1 ? 55 : 25) * 60 * 1000;
   // 4. execute: single-screen run proves retry/recovery for real; group run executes sequentially
   for (let i = 0; i < jobs.length; i++) {
     const jobId = jobs[i];
@@ -388,7 +389,6 @@ async function main() {
 
   // 6. tick until all jobs reach a terminal state
   const pending = new Set(jobs);
-  const deadline = Date.now() + (SCREEN_COUNT > 1 ? 55 : 25) * 60 * 1000;
   while (pending.size && Date.now() < deadline) {
     for (const jobId of [...pending]) {
       const r = await tickJob(jobId, project);
