@@ -58,10 +58,29 @@ async function owner(req:Request){const auth=req.headers.get("authorization")||"
 async function device(req:Request){const token=req.headers.get("x-zoz-device-token")||"";if(token.length<40)return null;const hash=await digest(token);const rows=await db("zoz_pro_device_credentials?token_hash=eq."+encodeURIComponent(hash)+"&revoked_at=is.null&select=id,owner_id,device_id&limit=1");const cred=rows?.[0];if(!cred)return null;const devices=await db("zoz_pro_device_registry?id=eq."+encodeURIComponent(cred.device_id)+"&owner_id=eq."+encodeURIComponent(cred.owner_id)+"&device_status=eq.active&select=id,owner_id,device_name,capabilities&limit=1");const dev=devices?.[0];if(!dev)return null;await db("zoz_pro_device_credentials?id=eq."+encodeURIComponent(cred.id),{method:"PATCH",headers:{prefer:"return=minimal"},body:JSON.stringify({last_used_at:new Date().toISOString()})});return {...cred,device:dev};}
 function token(){const b=crypto.getRandomValues(new Uint8Array(48));return btoa(String.fromCharCode(...b)).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");}
 async function log(ownerId:string,deviceId:string|null,jobId:string|null,type:string,details:any={}){await db("zoz_pro_device_job_events",{method:"POST",headers:{prefer:"return=minimal"},body:JSON.stringify({owner_id:ownerId,device_id:deviceId,job_id:jobId,event_type:type,details})});}
+// Owner-set autonomy stop (row company_autonomy_controls in zoz_pro_agent_memory). Fails closed.
+async function autonomyStopReason(ownerId:string):Promise<string|null>{
+  try{
+    const rows=await db("zoz_pro_agent_memory?owner_id=eq."+encodeURIComponent(ownerId)+"&memory_key=eq.company_autonomy_controls&select=content&order=updated_at.desc&limit=1");
+    const c=Array.isArray(rows)&&rows[0]?rows[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return new Response(null,{status:204,headers:{"access-control-allow-origin":"*","access-control-allow-headers":"authorization, apikey, content-type, x-zoz-device-token","access-control-allow-methods":"GET, POST, OPTIONS"}});
  if(req.method!=="POST")return fail("Use POST.",405);
  const body=await req.clone().json().catch(()=>({}));const action=clean(body?.action,60);
+ // Autonomy stop, default-deny for anything that moves the phone or queues/approves work. Read-only and
+ // housekeeping actions stay available (pairing, heartbeat, health, list, revoke, job_list). The caller is
+ // resolved as the owner session or the device credential; an unresolvable caller falls through to the
+ // action's own 401.
+ if(!["pair_exchange","pair_code_create","heartbeat","device_health","device_list","device_revoke","job_list","complete_job","production_intake_complete"].includes(action)){
+  try{
+   const caller=await owner(req);const dev=caller?null:await device(req);
+   const ownerId=String(caller?.id||dev?.owner_id||"");
+   if(ownerId){const stop=await autonomyStopReason(ownerId);if(stop)return json({ok:false,paused:true,blocked:stop,action},423);}
+  }catch{return fail("autonomy_controls_unreadable",503);}
+ }
  try{
   if(action==="pair_exchange"){
    const code=clean(body?.pairing_code,100);if(!/^[a-f0-9]{32}$/i.test(code))return fail("رمز الاقتران غير صالح.",400);

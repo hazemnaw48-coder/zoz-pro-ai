@@ -85,6 +85,14 @@ async function overview(ownerId:string,preflight=false){
   ...(preflight?{preflight:checks,ready_for_safe_internal_operations:!checks.some(x=>["missing","missing_channel_credentials"].includes(x.status))}: {})
  };
 }
+// Owner-set autonomy stop (row company_autonomy_controls in zoz_pro_agent_memory). Fails closed.
+async function autonomyStopReason(ownerId:string):Promise<string|null>{
+  try{
+    const rows=await db("zoz_pro_agent_memory?owner_id=eq."+encodeURIComponent(ownerId)+"&memory_key=eq.company_autonomy_controls&select=content&order=updated_at.desc&limit=1");
+    const c=Array.isArray(rows)&&rows[0]?rows[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return json({ok:true});
  if(!SUPABASE_URL_VALUE||!SERVICE_KEY)return json({ok:false,error:"Production server configuration unavailable."},503);
@@ -106,6 +114,7 @@ Deno.serve(async(req:Request)=>{
    return json({ok:true,devices:devices||[],jobs:jobs||[]});
   }
   if(action==="run_safe_cycle"){
+   {const stop=await autonomyStopReason(user.id);if(stop)return json({ok:false,paused:true,blocked:stop,action},423);}
    const channelId=String(body?.channel_id||"");
    if(!/^[A-Za-z0-9_-]{6,80}$/.test(channelId))return json({ok:false,error:"معرّف القناة غير صالح."},400);
    const auth=req.headers.get("authorization")||"";

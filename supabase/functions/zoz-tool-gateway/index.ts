@@ -16,6 +16,14 @@ async function who(req:Request) {
   const r=await fetch(URL+"/auth/v1/user",{headers:{apikey:req.headers.get("apikey")||ANON,authorization:auth}});
   if(!r.ok)return null; const u=await r.json(); return /^[0-9a-f-]{36}$/i.test(String(u.id||""))?u:null;
 }
+// Owner-set autonomy stop (row company_autonomy_controls in zoz_pro_agent_memory). Fails closed.
+async function autonomyStopReason(ownerId:string):Promise<string|null>{
+  try{
+    const rows=await db("zoz_pro_agent_memory?owner_id=eq."+encodeURIComponent(ownerId)+"&memory_key=eq.company_autonomy_controls&select=content&order=updated_at.desc&limit=1");
+    const c=Array.isArray(rows)&&rows[0]?rows[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
 async function call(slug:string, action:string, body:any, auth:string, apikey:string) {
   const r=await fetch(URL+"/functions/v1/"+slug+"?action="+encodeURIComponent(action),{
     method:"POST",headers:{authorization:auth,apikey:apikey||ANON,"content-type":"application/json"},
@@ -32,6 +40,11 @@ Deno.serve(async(req:Request)=>{
   if(!URL||!SERVICE)return json({ok:false,error:"إعدادات Supabase الخلفية غير مكتملة."},503);
   const body=await req.json().catch(()=>({}));
   const action=String(body.action||"status");
+  // Autonomy stop, default-deny: while paused only these read-only actions run.
+  if(!["status","intake_list","tiktok_ads_status"].includes(action)){
+    const stop=await autonomyStopReason(user.id);
+    if(stop)return json({ok:false,paused:true,blocked:stop,action},423);
+  }
   const auth=req.headers.get("authorization")||"";
   const apikey=req.headers.get("apikey")||ANON;
   const requestId=crypto.randomUUID();
