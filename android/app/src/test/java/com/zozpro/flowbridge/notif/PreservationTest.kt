@@ -42,6 +42,15 @@ class PreservationTest {
         assertEquals(1, Regex("BIND_NOTIFICATION_LISTENER_SERVICE").findAll(manifest).count())
     }
 
+    @Test fun manifestIsValidXmlWithNoLiteralBackslashN() {
+        assertFalse(manifest.contains("\\n"))
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().apply { isNamespaceAware = true }
+            .newDocumentBuilder().parse(File(main, "AndroidManifest.xml"))
+        assertEquals("manifest", doc.documentElement.tagName)
+        val services = doc.getElementsByTagName("service").length
+        assertEquals(2, services)
+    }
+
     @Test fun newModuleHasNoNetworkSendOrAccessibilityCode() {
         val banned = listOf(
             "java.net", "HttpURLConnection", "okhttp", "Socket", "WorkManager", "sendTextMessage", "SmsManager",
