@@ -148,14 +148,14 @@ class MainActivity : ComponentActivity() {
             }
             Text(if (access) "إذن الوصول للإشعارات: ممنوح" else "إذن الوصول للإشعارات: غير ممنوح، لا يمكن الالتقاط")
             if (!access) Button(onClick = onAccess) { Text("فتح إعدادات إذن الإشعارات") }
-            Text("الرد التلقائي: " + (if (cfg.autoEnabled) "مفعّل للمحادثات المسموحة فقط (${cfg.replyWhitelist.size})" else "متوقف"))
+            Text("الرد التلقائي: معطّل نهائيًا، الإرسال فقط بزر تأكيدك")
             Text("عناصر محفوظة: ${st.savedItems}")
             Text("تحتاج مراجعتك يدويًا: ${st.needsReview}")
             Text("ردود أُرسلت آخر 24 ساعة: ${st.sentLast24h}")
             val recent = attempts.takeLast(5).reversed()
             Text("آخر محاولات الرد (بدون نص الرسائل):")
             if (recent.isEmpty()) Text("لا توجد محاولات") else recent.forEach { Text("${fmt(it.timeMs)}  ${it.conversation}: ${it.result.ar}") }
-            Button(onClick = onStop, enabled = cfg.captureEnabled || cfg.replyEnabled || cfg.autoEnabled, modifier = Modifier.fillMaxWidth()) { Text("إيقاف فوري") }
+            Button(onClick = onStop, enabled = cfg.captureEnabled || cfg.replyEnabled, modifier = Modifier.fillMaxWidth()) { Text("إيقاف فوري") }
             OutlinedButton(onClick = onRefresh) { Text("تحديث") }
         }
     }
@@ -260,20 +260,13 @@ class MainActivity : ComponentActivity() {
                 Switch(checked = cfg.replyEnabled, onCheckedChange = { onChange(cfg.copy(replyEnabled = it)) })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (cfg.autoEnabled) "الرد التلقائي: مفعّل" else "الرد التلقائي: متوقف (الافتراضي)")
-                Switch(checked = cfg.autoEnabled, onCheckedChange = { onChange(cfg.copy(autoEnabled = it)) })
+                Text("الرد التلقائي: معطّل نهائيًا. لا يُرسل أي رد إلا بعد ضغطك زر التأكيد.")
             }
             Text("المحادثات الفردية المسموح بالرد عليها (اسم المحادثة كما في واتساب). لا رد على المجموعات أبدًا.")
             cfg.replyWhitelist.forEach { n -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { Text(n); OutlinedButton(onClick = { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist - n)) }) { Text("إزالة") } } }
             OutlinedTextField(value = newAllowed, onValueChange = { newAllowed = it }, label = { Text("اسم محادثة مسموحة") })
             Button(onClick = { if (newAllowed.isNotBlank()) { onChange(cfg.copy(replyWhitelist = cfg.replyWhitelist + newAllowed.trim())); newAllowed = "" } }) { Text("سماح بهذه المحادثة") }
-            Text("الحد اليومي للردود التلقائية: ${cfg.autoDailyMax} | الفاصل بين ردين في المحادثة: ${cfg.autoGapMinutes} دقيقة")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { onChange(cfg.copy(autoDailyMax = (cfg.autoDailyMax - 5).coerceAtLeast(1))) }) { Text("الحد -5") }
-                OutlinedButton(onClick = { onChange(cfg.copy(autoDailyMax = (cfg.autoDailyMax + 5).coerceAtMost(100))) }) { Text("الحد +5") }
-                OutlinedButton(onClick = { onChange(cfg.copy(autoGapMinutes = (cfg.autoGapMinutes - 1).coerceAtLeast(1))) }) { Text("الفاصل -1") }
-                OutlinedButton(onClick = { onChange(cfg.copy(autoGapMinutes = (cfg.autoGapMinutes + 1).coerceAtMost(120))) }) { Text("الفاصل +1") }
-            }
+
 
             Text("قوالب الرد بالعربية", style = MaterialTheme.typography.titleMedium)
             Text("القالب لا يقبل روابط ولا أرقامًا ولا ذكر مال، وبحد أقصى 280 حرفًا. القالب المرفوض يُستبدل بالافتراضي.")
@@ -313,7 +306,7 @@ class MainActivity : ComponentActivity() {
             Text("الإصدار: $version")
             Text("الالتقاط: " + (if (cfg.captureEnabled) "يعمل" else "متوقف"))
             Text("الرد اليدوي: " + (if (cfg.replyEnabled) "مفعّل" else "متوقف"))
-            Text("الرد التلقائي: " + (if (cfg.autoEnabled) "مفعّل" else "متوقف"))
+            Text("الرد التلقائي: معطّل نهائيًا")
             Text("آخر إشعار واتساب وصل أثناء تشغيل الخدمة: " + fmt(rt.lastNotificationMs))
             Text("إجراءات الرد الحية المحفوظة في الذاكرة: ${ReplyDispatcher.liveCount()}")
             Text("آخر خطأ داخلي: " + (rt.lastError ?: "لا يوجد"))

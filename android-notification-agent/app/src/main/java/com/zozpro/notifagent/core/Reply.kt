@@ -75,8 +75,9 @@ class FileAttemptLog(private val file: File) : AttemptLog {
 fun interface ReplySender { fun send(app: WaApp, conversationKey: String, text: String): ReplyResult }
 
 /**
- * V2 reply gate. Sends only when the owner taps send for one approved draft. There is no auto-send: nothing in the
- * listener calls this. Every refusal is recorded; the reply text is never recorded.
+ * The only send path. Sends only when the owner taps send for one approved draft. Auto-send was permanently removed
+ * (owner directive 2026-12-03 03:18): nothing anywhere calls this without the owner's tap. Every refusal is recorded;
+ * the reply text is never recorded.
  */
 class ReplyGate(
     private val attempts: AttemptLog,
@@ -103,34 +104,24 @@ class ReplyGate(
     }
 
     /**
-     * @param auto true only from AutoReplyPipeline (V3). Auto skips the manual approval but adds the safety policy,
-     * loop checks and the owner's daily and gap limits. Manual (auto=false) still needs an approved draft.
+     * Manual send only: the entry must be APPROVED by the owner. There is no auto mode and no way to skip approval.
      */
-    fun send(entry: LogEntry, cfg: AgentConfig, nowMs: Long, sender: ReplySender, auto: Boolean = false): ReplyResult {
+    fun send(entry: LogEntry, cfg: AgentConfig, nowMs: Long, sender: ReplySender): ReplyResult {
+        val auto = false
         val latency = (nowMs - (entry.messages.lastOrNull()?.timeMs ?: nowMs)).coerceAtLeast(0)
         fun done(r: ReplyResult): ReplyResult { attempts.add(ReplyAttempt(nowMs, entry.id, entry.conversation, r, auto, latency)); return r }
-        if (auto) { if (!cfg.autoEnabled) return done(ReplyResult.BLOCKED_AUTO_OFF) }
-        else if (!cfg.replyEnabled) return done(ReplyResult.BLOCKED_REPLY_OFF)
+        if (!cfg.replyEnabled) return done(ReplyResult.BLOCKED_REPLY_OFF)
         if (!cfg.captureEnabled) return done(ReplyResult.BLOCKED_CAPTURE_OFF)
-        if (!auto && entry.status != Status.APPROVED) return done(ReplyResult.BLOCKED_NOT_APPROVED)
+        if (entry.status != Status.APPROVED) return done(ReplyResult.BLOCKED_NOT_APPROVED)
         if (entry.isGroup) return done(ReplyResult.BLOCKED_GROUP)
         val name = entry.conversation.trim().lowercase()
         if (cfg.excluded.any { it.trim().lowercase() == name }) return done(ReplyResult.BLOCKED_EXCLUDED)
         if (cfg.replyWhitelist.none { it.trim().lowercase() == name }) return done(ReplyResult.BLOCKED_NOT_WHITELISTED)
-        if (auto) {
-            val last = entry.messages.lastOrNull() ?: return done(ReplyResult.BLOCKED_LOOP)
-            if (NotificationParser.isOwnSender(last.sender) || NotificationParser.normalizeName(last.sender) != NotificationParser.normalizeName(entry.conversation) ||
-                NotificationParser.normalizeName(last.text) == NotificationParser.normalizeName(entry.replyDraft)) return done(ReplyResult.BLOCKED_LOOP)
-            if (SafetyPolicy.review(entry) != null) return done(ReplyResult.BLOCKED_SENSITIVE)
-        }
         if (textProblem(entry.replyDraft) != null) return done(ReplyResult.BLOCKED_TEXT)
         val sent = attempts.all().filter { it.result == ReplyResult.SENT }
         if (sent.any { it.entryId == entry.id }) return done(ReplyResult.BLOCKED_ALREADY_SENT)
-        val gap = if (auto) cfg.autoGapMinutes * 60_000L else perConversationMs
-        if (sent.any { it.conversation.trim().lowercase() == name && nowMs - it.timeMs < gap }) return done(ReplyResult.BLOCKED_RATE_MINUTE)
-        if (auto && sent.count { it.auto && nowMs - it.timeMs < 3_600_000L } >= 6) return done(ReplyResult.BLOCKED_RATE_HOUR)
-        val dayMax = if (auto) cfg.autoDailyMax else perDayMax
-        if (sent.count { nowMs - it.timeMs < 86_400_000L } >= dayMax) return done(ReplyResult.BLOCKED_RATE_DAY)
+        if (sent.any { it.conversation.trim().lowercase() == name && nowMs - it.timeMs < perConversationMs }) return done(ReplyResult.BLOCKED_RATE_MINUTE)
+        if (sent.count { nowMs - it.timeMs < 86_400_000L } >= perDayMax) return done(ReplyResult.BLOCKED_RATE_DAY)
         val r = try { sender.send(entry.app, entry.conversationKey, entry.replyDraft.trim()) } catch (_: Exception) { ReplyResult.FAILED_ERROR }
         return done(if (r == ReplyResult.SENT || r == ReplyResult.FAILED_NO_LIVE_ACTION || r == ReplyResult.FAILED_CANCELED) r else ReplyResult.FAILED_ERROR)
     }
@@ -155,18 +146,5 @@ object SafetyPolicy {
     }
 }
 
-/** Live notification path to the gate: called by the listener after a message was stored. Never called for groups or chats outside the allowlist. */
-class AutoReplyPipeline(private val store: LogStore, private val gate: ReplyGate, private val cfg: () -> AgentConfig) {
-    /** Null means nothing was attempted (auto off, group, not allowlisted, entry gone): nothing is logged. */
-    fun handle(entryId: String, nowMs: Long, sender: ReplySender): ReplyResult? {
-        val c = cfg()
-        if (!c.autoEnabled || !c.captureEnabled) return null
-        val e = store.all().firstOrNull { it.id == entryId } ?: return null
-        if (e.isGroup) return null
-        val n = e.conversation.trim().lowercase()
-        if (c.replyWhitelist.none { it.trim().lowercase() == n }) return null
-        val r = gate.send(e, c, nowMs, sender, auto = true)
-        if (r == ReplyResult.SENT) store.put(ApprovalGate.approve(e, nowMs))
-        return r
-    }
-}
+// Auto-send was permanently removed here (owner directive 2026-12-03 03:18). There is intentionally no
+// AutoReplyPipeline and no auto mode in ReplyGate: the only send is the owner's approval button.
