@@ -62,19 +62,58 @@ jobs:
           NABD_KEYSTORE_PASSWORD: ${{ secrets.NABD_KEYSTORE_PASSWORD }}
         run: gradle --no-daemon assembleRelease
 
-      - name: Audit release APK permissions and signature
+      - name: Audit release APK permissions, signature and certificate fingerprint
         working-directory: android-notification-agent
         shell: bash
+        env:
+          # Public SHA-256 fingerprint of the Nabd release certificate (not a secret).
+          # Colon form: 3B:E4:85:F3:D7:34:04:A4:EC:BA:AD:1D:4A:AF:F9:D9:75:3E:FB:A5:B5:C3:0E:1C:CE:62:74:5A:F4:93:75:B1
+          EXPECTED_CERT_SHA256: "3be485f3d73404a4ecbaad1d4aaff9d9753efba5b5c30e1cce62745af49375b1"
         run: |
           set -euo pipefail
-          APK="app/build/outputs/apk/release/app-release.apk"
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          APK="${APK:-app/build/outputs/apk/release/app-release.apk}"
           test -f "$APK"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump permissions "$APK" | tee permissions-release.txt
+
+          # 1. Permissions: nothing forbidden.
+          "$BT/aapt" dump permissions "$APK" | tee permissions-release.txt
           if grep -Eiq 'uses-permission:.*(INTERNET|ACCESS_NETWORK_STATE|MANAGE_EXTERNAL_STORAGE|BIND_ACCESSIBILITY_SERVICE|POST_NOTIFICATIONS)' permissions-release.txt; then
             echo "Forbidden release APK permission found"
             exit 1
           fi
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$APK" | tee -a permissions-release.txt
+
+          # 2. Manifest: listener service bound, no accessibility service, not debuggable.
+          "$BT/aapt" dump xmltree "$APK" AndroidManifest.xml > manifest-release.txt
+          grep -q 'android.permission.BIND_NOTIFICATION_LISTENER_SERVICE' manifest-release.txt \
+            || { echo "NotificationListenerService permission missing"; exit 1; }
+          if grep -Eiq 'BIND_ACCESSIBILITY_SERVICE|android\.accessibilityservice\.AccessibilityService|FlowAutomationService' manifest-release.txt; then
+            echo "Accessibility service found in release manifest"
+            exit 1
+          fi
+          "$BT/aapt" dump badging "$APK" > badging-release.txt
+          if grep -q 'application-debuggable' badging-release.txt; then
+            echo "Release APK is debuggable"
+            exit 1
+          fi
+
+          # 3. Signature: verifies, exactly one signer, certificate equals the known fingerprint.
+          "$BT/apksigner" verify --verbose --print-certs "$APK" > signature-release.txt
+          cat signature-release.txt | tee -a permissions-release.txt
+          grep -q '^Verifies' signature-release.txt \
+            || { echo "apksigner did not verify the APK"; exit 1; }
+          SIGNERS="$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signature-release.txt || true)"
+          test "$SIGNERS" = "1" || { echo "Expected exactly 1 signer, found $SIGNERS"; exit 1; }
+          ACTUAL="$(sed -n 's/^Signer #1 certificate SHA-256 digest: *//p' signature-release.txt | tr -d ' :' | tr 'A-F' 'a-f')"
+          EXPECTED="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr -d ' :' | tr 'A-F' 'a-f')"
+          echo "CERT_SHA256_ACTUAL=$ACTUAL"
+          echo "CERT_SHA256_EXPECTED=$EXPECTED"
+          if [ -z "$ACTUAL" ] || [ "$ACTUAL" != "$EXPECTED" ]; then
+            echo "Certificate fingerprint MISMATCH: APK is not signed with the Nabd release key"
+            exit 1
+          fi
+          echo "Certificate fingerprint matches the Nabd release key"
+
+          # 4. Hashes and provenance.
           sha256sum "$APK" | tee SHA256SUMS-release.txt
           stat -c 'APK_SIZE_BYTES=%s' "$APK" | tee -a SHA256SUMS-release.txt
           echo "COMMIT_SHA=${GITHUB_SHA}" | tee -a SHA256SUMS-release.txt
@@ -87,5 +126,7 @@ jobs:
             android-notification-agent/app/build/outputs/apk/release/app-release.apk
             android-notification-agent/SHA256SUMS-release.txt
             android-notification-agent/permissions-release.txt
+            android-notification-agent/manifest-release.txt
+            android-notification-agent/signature-release.txt
           if-no-files-found: error
           retention-days: 30
