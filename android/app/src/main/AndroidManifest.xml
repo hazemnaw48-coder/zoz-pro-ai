@@ -41,14 +41,16 @@
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/zoz_flow_accessibility" />
         </service>
         <activity android:name=".notif.NotificationViewerActivity" android:exported="false" />
-        <service
-            android:name=".notif.NotificationViewerService"
-            android:label="ZOZ Notification Viewer (optional, local only)"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
-            android:exported="true">
+        <activity
+            android:name=".notif.ShareReceiverActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
             </intent-filter>
-        </service>
+        </activity>
     </application>
 </manifest>

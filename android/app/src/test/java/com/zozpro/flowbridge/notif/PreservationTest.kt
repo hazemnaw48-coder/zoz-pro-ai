@@ -35,11 +35,35 @@ class PreservationTest {
         assertTrue(manifest.contains("android:label=\"ZOZ App Control 0.9.10\""))
     }
 
-    @Test fun listenerServiceIsDeclaredWithItsBindPermissionOnly() {
-        val block = manifest.substringAfter("android:name=\".notif.NotificationViewerService\"").substringBefore("</service>")
-        assertTrue(block.contains("android:permission=\"android.permission.BIND_NOTIFICATION_LISTENER_SERVICE\""))
-        assertTrue(block.contains("android.service.notification.NotificationListenerService"))
-        assertEquals(1, Regex("BIND_NOTIFICATION_LISTENER_SERVICE").findAll(manifest).count())
+    @Test fun noNotificationListenerAnywhere() {
+        assertFalse(manifest.contains("BIND_NOTIFICATION_LISTENER_SERVICE"))
+        assertFalse(manifest.contains("NotificationListenerService"))
+        assertFalse(File(main, "java/com/zozpro/flowbridge/notif/NotificationViewerService.kt").exists())
+        File(main, "java").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach {
+            assertFalse("${it.name} uses a listener", it.readText().contains("NotificationListenerService"))
+        }
+    }
+
+    @Test fun shareReceiverIsTextPlainSendOnlyAndNothingElseIsExported() {
+        val block = manifest.substringAfter("android:name=\".notif.ShareReceiverActivity\"").substringBefore("</activity>")
+        assertTrue(block.contains("android.intent.action.SEND\""))
+        assertTrue(block.contains("android:mimeType=\"text/plain\""))
+        assertFalse(block.contains("SEND_MULTIPLE"))
+        assertTrue(manifest.substringAfter("android:name=\".notif.NotificationViewerActivity\"").substringBefore("/>").contains("exported=\"false\""))
+    }
+
+    @Test fun actionSendLiteralOnlyAppearsInTheShareReceiver() {
+        File(main, "java/com/zozpro/flowbridge/notif").walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != "ShareReceiverActivity.kt" }.forEach {
+            assertFalse("${it.name} references ACTION_SEND", it.readText().contains("ACTION_SEND"))
+        }
+        val sr = File(main, "java/com/zozpro/flowbridge/notif/ShareReceiverActivity.kt").readText()
+        assertTrue(sr.contains("intent?.action == Intent.ACTION_SEND"))
+        assertFalse(sr.contains("startActivity"))
+    }
+
+    @Test fun draftNotificationsHaveNoActionsOrPendingIntents() {
+        val n = File(main, "java/com/zozpro/flowbridge/notif/DraftNotifier.kt").readText()
+        assertFalse(n.contains("addAction")); assertFalse(n.contains("PendingIntent")); assertFalse(n.contains("setContentIntent"))
     }
 
     @Test fun manifestIsValidXmlWithNoLiteralBackslashN() {
@@ -48,14 +72,14 @@ class PreservationTest {
             .newDocumentBuilder().parse(File(main, "AndroidManifest.xml"))
         assertEquals("manifest", doc.documentElement.tagName)
         val services = doc.getElementsByTagName("service").length
-        assertEquals(2, services)
+        assertEquals(1, services)
     }
 
     @Test fun newModuleHasNoNetworkSendOrAccessibilityCode() {
         val banned = listOf(
             "java.net", "HttpURLConnection", "okhttp", "Socket", "WorkManager", "sendTextMessage", "SmsManager",
             "AccessibilityService", "AccessibilityNodeInfo", "performAction", "dispatchGesture", "cancelNotification",
-            "snoozeNotification", "Intent.ACTION_SEND", "ACTION_SENDTO", "RemoteInput", "PendingIntent", "startActivity(Intent.createChooser",
+            "snoozeNotification", "ACTION_SENDTO", "RemoteInput", "PendingIntent", "startActivity(Intent.createChooser",
         )
         File(main, "java/com/zozpro/flowbridge/notif").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             val body = f.readText().lines().filter { l -> !l.trimStart().startsWith("*") && !l.trimStart().startsWith("//") && !l.trimStart().startsWith("/*") }.joinToString("\n")

@@ -40,6 +40,11 @@ class AndroidNotifSettings(private val prefs: SharedPreferences) : NotifSettings
         (prefs.getStringSet("seen", emptySet()) ?: emptySet()).associate { it.substringBefore(';') to it.substringAfter(';') }
 
     override fun clearSeen() { prefs.edit().remove("seen").apply() }
+
+    /** Suggested-reply notifications from this app. Default OFF. */
+    var draftNotifications: Boolean
+        get() = prefs.getBoolean("draft_notifs", false)
+        set(v) { prefs.edit().putBoolean("draft_notifs", v).apply() }
 }
 
 /** AES-256 key held in Android Keystore (non-exportable). Created on first use, never leaves the device. */
