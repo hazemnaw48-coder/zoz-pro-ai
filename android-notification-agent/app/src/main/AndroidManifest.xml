@@ -3,9 +3,11 @@
          and is bound through the service permission below. -->
     <application
         android:allowBackup="false"
-        android:label="وكيل إشعارات ZOZ"
+        android:label="نبض"
         android:supportsRtl="true"
-        android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:theme="@style/Theme.Nabd"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round">
         <activity android:name=".ui.MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -15,7 +17,7 @@
         <service
             android:name=".WhatsAppNotificationListener"
             android:exported="true"
-            android:label="وكيل إشعارات ZOZ"
+            android:label="نبض"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />

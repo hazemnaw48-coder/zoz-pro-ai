@@ -12,8 +12,31 @@ android {
         applicationId = "com.zozpro.notifagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-v3-auto"
+        versionCode = 5
+        versionName = "0.4.0-nabd"
+    }
+    // Release signing reads only from the environment: CI injects these from Actions secrets,
+    // locally from the developer's machine. The keystore file and its password are never committed
+    // (see module .gitignore). When the variables are absent the release build stays unsigned.
+    val nabdKeystorePath = System.getenv("NABD_KEYSTORE_PATH")
+    val nabdKeystorePass = System.getenv("NABD_KEYSTORE_PASSWORD")
+    signingConfigs {
+        create("release") {
+            if (nabdKeystorePath != null && nabdKeystorePass != null) {
+                storeFile = file(nabdKeystorePath)
+                storePassword = nabdKeystorePass
+                keyAlias = "nabd"
+                keyPassword = nabdKeystorePass
+            }
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            if (nabdKeystorePath != null && nabdKeystorePass != null) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
     buildFeatures { compose = true }
     compileOptions {

@@ -1,0 +1,4 @@
+
+# Release signing material never enters the repo.
+*.keystore
+*.jks

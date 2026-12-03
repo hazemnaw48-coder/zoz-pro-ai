@@ -66,14 +66,14 @@ class MainActivity : ComponentActivity() {
         val rt = Runtime.get(this)
         setContent {
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-                MaterialTheme { AppScreen(rt) }
+                MaterialTheme(colorScheme = NabdTheme.colors, typography = NabdTheme.typography) { AppScreen(rt) }
             }
         }
     }
 
     private fun accessGranted(): Boolean = NotificationManagerCompat.getEnabledListenerPackages(this).contains(packageName)
     private fun version(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (_: Exception) { "?" }
-    private fun fmt(ms: Long): String = if (ms <= 0) "لا يوجد" else SimpleDateFormat("HH:mm dd/MM", Locale("ar")).format(Date(ms))
+    private fun fmt(ms: Long): String = if (ms <= 0) "لا يوجد" else SimpleDateFormat("HH:mm dd/MM", Locale.forLanguageTag("ar-u-nu-latn")).format(Date(ms))
     private fun dur(ms: Long): String = if (ms < 1000) "أقل من ثانية" else (ms / 1000).toString() + " ثانية"
 
     private fun prio(p: Priority) = when (p) { Priority.HIGH -> "عالية"; Priority.NORMAL -> "عادية"; Priority.LOW -> "منخفضة" }
@@ -121,7 +121,7 @@ class MainActivity : ComponentActivity() {
                 2 -> AnalyticsScreen(entries, attempts, onExport = {
                     val send = Intent(Intent.ACTION_SEND).apply {
                         type = "text/plain"
-                        putExtra(Intent.EXTRA_SUBJECT, "سجل محاولات الرد - وكيل إشعارات ZOZ")
+                        putExtra(Intent.EXTRA_SUBJECT, "سجل محاولات الرد - نبض")
                         putExtra(Intent.EXTRA_TEXT, Analytics.csv(attempts))
                     }
                     startActivity(Intent.createChooser(send, "تصدير سجل المحاولات"))
@@ -140,7 +140,7 @@ class MainActivity : ComponentActivity() {
     ) {
         val st = Analytics.compute(entries, attempts, System.currentTimeMillis())
         Column(Modifier.padding(16.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("وكيل إشعارات ZOZ", style = MaterialTheme.typography.titleLarge)
+            Text("نبض", style = MaterialTheme.typography.titleLarge)
             Text("يقرأ إشعارات واتساب وواتساب للأعمال على هذا الهاتف فقط، ويحفظ كل شيء محليًا. لا يرفع أي رسالة إلى أي خادم.")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (cfg.captureEnabled) "الالتقاط يعمل" else "الالتقاط متوقف")
@@ -260,7 +260,7 @@ class MainActivity : ComponentActivity() {
                 Text(if (cfg.replyEnabled) "الإرسال اليدوي بضغطة: مفعّل" else "الإرسال اليدوي بضغطة: متوقف")
                 Switch(checked = cfg.replyEnabled, onCheckedChange = { onChange(cfg.copy(replyEnabled = it)) })
             }
-            Text("الرد التلقائي في واتساب للأعمال فقط، وبحدود: كل ٥ دقائق للمحادثة، ٦ في الساعة، ٢٠ في اليوم. واتساب العادي لا رد تلقائي فيه أبدًا.")
+            Text("الرد التلقائي في واتساب للأعمال فقط، وبحدود: كل 5 دقائق للمحادثة، 6 في الساعة، 20 في اليوم. واتساب العادي لا رد تلقائي فيه أبدًا.")
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (cfg.businessAutoEnabled) "التلقائي للأعمال: مفعّل للقائمة أدناه فقط" else "التلقائي للأعمال: متوقف (الافتراضي)")
                 Switch(checked = cfg.businessAutoEnabled, onCheckedChange = { onChange(cfg.copy(businessAutoEnabled = it)) })

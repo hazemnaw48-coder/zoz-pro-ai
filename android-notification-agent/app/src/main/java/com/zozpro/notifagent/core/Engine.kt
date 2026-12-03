@@ -17,7 +17,9 @@ class Engine(
         if (!accessGranted()) return Outcome(emptyList(), SkipReason.ACCESS_REVOKED)
         val parsed = NotificationParser.parse(raw, cfg)
         if (parsed is ParseResult.Skipped) return Outcome(emptyList(), parsed.reason)
-        val msgs = (parsed as ParseResult.Messages).items
+        // Mask credential-like strings at the capture boundary so raw secrets never reach the
+        // store, a summary, a draft, or the dedup comparison (masked text dedups deterministically).
+        val msgs = (parsed as ParseResult.Messages).items.map { it.copy(text = Redact.mask(it.text)) }
 
         val existing = store.all()
         val fresh = ArrayList<IncomingMessage>()
@@ -32,7 +34,7 @@ class Engine(
             it.app.packageName + "|" + it.conversationKey == convKey && it.status == Status.DRAFT &&
                 nowMs - it.updatedMs <= mergeWindowMs
         }
-        val newMsgs = fresh.map { LogMessage(it.sender, it.text, it.timeMs, it.isMedia) }
+        val newMsgs = fresh.map { LogMessage(Redact.mask(it.sender), it.text, it.timeMs, it.isMedia) }
         val all = ((target?.messages ?: emptyList()) + newMsgs).takeLast(40)
         val lang = Classifier.detectLang(all.joinToString(" ") { it.text })
         val (cat, prio) = Classifier.classify(all.map { it.text }, all.all { it.isMedia })
