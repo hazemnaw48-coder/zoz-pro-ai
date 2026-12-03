@@ -123,12 +123,17 @@ async function generateScreenSource(project, screen) {
     "Screen acceptance criteria: " + JSON.stringify(screen.acceptance_criteria || {}),
     "The literal Arabic title of this screen MUST appear in the rendered UI (the smoke test greps the bundle for it)."
   ].join("\n\n");
-  const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=" + encodeURIComponent(GEMINI), {
+  let r = null, lastModelError = "model_unavailable";
+  for (const model of ["gemini-3.8-flash", "gemini-3.5-flash-lite"]) { // same list as the deployed writer adapter
+    r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + model + ":generateContent?key=" + encodeURIComponent(GEMINI), {
     method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192, temperature: 0.2 } })
-  });
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8192, temperature: 0.2 } })
+    });
+    if (r.ok) break;
+    lastModelError = "model_http_" + r.status + "_" + model;
+  }
+  if (!r || !r.ok) throw new Error(lastModelError);
   const d = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error("model_http_" + r.status);
   const raw = String(d?.candidates?.[0]?.content?.parts?.map(x => x.text || "").join("\n") || "");
   const a = raw.indexOf("{"), b = raw.lastIndexOf("}");
   if (a < 0 || b <= a) throw new Error("invalid_model_json");
@@ -138,7 +143,7 @@ async function generateScreenSource(project, screen) {
     if (["src/App.tsx", "src/style.css"].includes(String(x.path)) && String(x.content || "").trim() && String(x.content).length <= 25000) files.push({ path: x.path, content: String(x.content) });
   }
   if (files.length !== 2) throw new Error("required_source_files_missing");
-  return { files, model: "gemini-2.0-flash" };
+  return { files, model: "gemini-3.8-flash-or-fallback" };
 }
 
 async function commitFiles(message, files) {
