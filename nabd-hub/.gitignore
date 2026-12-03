@@ -1,0 +1,6 @@
+# Release signing material never enters the repo.
+*.keystore
+*.jks
+build/
+.gradle/
+local.properties

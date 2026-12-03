@@ -1,0 +1,12 @@
+{
+  "note": "TEST-ONLY vector, secret is public and must never be used in production",
+  "secret_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "secret_base64url": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "device": "11111111-2222-4333-8444-555555555555",
+  "timestamp": "1796300000",
+  "nonce": "ZGVmZ2hpamtsbW5vcHFycw",
+  "body_utf8": "{\"schema\":1,\"event_id\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\",\"posted_at\":\"2026-12-03T10:00:00Z\",\"app_package\":\"com.example.chat\",\"category\":\"message\",\"title\":\"Test\",\"text\":\"hello\",\"selected_by_user\":true}",
+  "body_sha256_hex": "13f50c76048be87f51ad82793c33bc2bd356a4925eb7e2fc620b1f51f679f759",
+  "signed_string_repr": "POST\n/functions/v1/mehwar-nabd-ingest\n1796300000\nZGVmZ2hpamtsbW5vcHFycw\n13f50c76048be87f51ad82793c33bc2bd356a4925eb7e2fc620b1f51f679f759",
+  "signature_hex": "a26e9a914f773bf171cfa4d7ff6fa2cc2f0959b775274d9fb76f526fb1abd5c9"
+}
