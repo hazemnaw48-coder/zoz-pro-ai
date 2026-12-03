@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.zozpro.flowbridge.notif.PreservationTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-03T15:15:55" hostname="modal" time="0.102">
+  <properties/>
+  <testcase name="draftNotificationsHaveNoActionsOrPendingIntents" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.002"/>
+  <testcase name="shareReceiverIsTextPlainSendOnlyAndNothingElseIsExported" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.0"/>
+  <testcase name="permissionsAreExactlyTheOriginalFour" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.009"/>
+  <testcase name="accessibilityServiceDeclarationIsStillThereUnchanged" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.0"/>
+  <testcase name="noNotificationListenerAnywhere" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.027"/>
+  <testcase name="newModuleHasNoNetworkSendOrAccessibilityCode" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.019"/>
+  <testcase name="actionSendLiteralOnlyAppearsInTheShareReceiver" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.004"/>
+  <testcase name="manifestIsValidXmlWithNoLiteralBackslashN" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.028"/>
+  <testcase name="accessibilityServiceAndConfigAreByteIdenticalToMain" classname="com.zozpro.flowbridge.notif.PreservationTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

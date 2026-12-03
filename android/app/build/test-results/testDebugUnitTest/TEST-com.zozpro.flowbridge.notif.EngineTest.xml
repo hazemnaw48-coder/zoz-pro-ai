@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.zozpro.flowbridge.notif.EngineTest" tests="9" skipped="0" failures="0" errors="0" timestamp="2026-12-03T15:15:55" hostname="modal" time="0.042">
+  <properties/>
+  <testcase name="stopHaltsCaptureImmediately" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.006"/>
+  <testcase name="retentionDeletesOldEntries" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.005"/>
+  <testcase name="wipeClearsEntriesAndAllowsSameNotificationAgain" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.004"/>
+  <testcase name="duplicateIsHandledOnce" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.002"/>
+  <testcase name="deselectingAppStopsCapture" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.002"/>
+  <testcase name="offByDefaultDropsEverythingAndRemembersNothing" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.001"/>
+  <testcase name="selectedAppIsStoredMaskedAndTruncated" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.014"/>
+  <testcase name="unselectedAppIsNotStored" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.002"/>
+  <testcase name="otpAndCardAreNeverStored" classname="com.zozpro.flowbridge.notif.EngineTest" time="0.006"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

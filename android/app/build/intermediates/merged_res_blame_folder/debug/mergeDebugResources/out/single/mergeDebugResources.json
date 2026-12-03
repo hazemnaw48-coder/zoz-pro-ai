@@ -1,0 +1,18 @@
+[
+    {
+        "merged": "com.zozpro.flowbridge.app-debug-56:/mipmap_ic_launcher.xml.flat",
+        "source": "com.zozpro.flowbridge.app-main-58:/mipmap/ic_launcher.xml"
+    },
+    {
+        "merged": "com.zozpro.flowbridge.app-debug-56:/xml_zoz_flow_accessibility.xml.flat",
+        "source": "com.zozpro.flowbridge.app-main-58:/xml/zoz_flow_accessibility.xml"
+    },
+    {
+        "merged": "com.zozpro.flowbridge.app-debug-56:/drawable_ic_zoz_launcher.xml.flat",
+        "source": "com.zozpro.flowbridge.app-main-58:/drawable/ic_zoz_launcher.xml"
+    },
+    {
+        "merged": "com.zozpro.flowbridge.app-debug-56:/mipmap-anydpi-v26_ic_launcher.xml.flat",
+        "source": "com.zozpro.flowbridge.app-main-58:/mipmap-anydpi-v26/ic_launcher.xml"
+    }
+]

@@ -1,0 +1,6 @@
+R_DEF: Internal format may change without notice
+local
+drawable ic_zoz_launcher
+mipmap ic_launcher
+string zoz_accessibility_description
+xml zoz_flow_accessibility

@@ -5,9 +5,10 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -32,8 +33,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.app.NotificationManagerCompat
 import com.zozpro.flowbridge.notif.core.Category
+import com.zozpro.flowbridge.notif.core.DraftPolicy
+import com.zozpro.flowbridge.notif.core.Importer
 import com.zozpro.flowbridge.notif.core.Suggester
 import com.zozpro.flowbridge.notif.core.needsOwner
 import java.text.SimpleDateFormat
@@ -54,14 +56,6 @@ class NotificationViewerActivity : ComponentActivity() {
     }
 }
 
-private data class AppRow(val pkg: String, val label: String)
-
-/** Starting suggestions only. More apps appear after they post a notification while capture is on. */
-private val STARTERS = listOf(
-    AppRow("com.whatsapp", "WhatsApp"),
-    AppRow("com.whatsapp.w4b", "WhatsApp Business"),
-)
-
 @Composable
 private fun ViewerScreen() {
     val ctx = LocalContext.current
@@ -72,37 +66,42 @@ private fun ViewerScreen() {
     var note by remember { mutableStateOf("") }
     @Suppress("UNUSED_EXPRESSION") tick
 
-    val access = NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
-    val apps = (STARTERS + settings.seen().map { AppRow(it.key, it.value) })
-        .filter { it.pkg != ctx.packageName }.distinctBy { it.pkg }.sortedBy { it.label }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val text = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { ins ->
+                    val buf = ByteArray(Importer.MAX_CHARS * 3)
+                    var n = 0
+                    while (n < buf.size) { val r = ins.read(buf, n, buf.size - n); if (r < 0) break; n += r }
+                    String(buf, 0, n, Charsets.UTF_8)
+                }
+            }.getOrNull().orEmpty()
+            val res = engine.ingestManual(Importer.parse(text), "import")
+            val posted = DraftNotifier.post(ctx, DraftPolicy.drafts(res.stored, settings.draftNotifications))
+            note = "تم الاستيراد محليًا: ${res.stored.size}، مكرر: ${res.duplicates}، حساس لم يُحفظ: ${res.sensitive}" +
+                if (posted > 0) "، مسودات: $posted" else ""
+            tick++
+        }
+    }
     val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
 
     LazyColumn(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text("عارض الإشعارات المحلي (اختياري)", style = MaterialTheme.typography.headlineSmall)
+            Text("عارض محلي للنصوص (اختياري)", style = MaterialTheme.typography.headlineSmall)
             Text(
-                "لماذا نطلب وصول الإشعارات؟ ليعرض لك هذا التطبيق، على هذا الهاتف فقط، مصدر الإشعار ووقته وعنوانه ونصه كما يتيحه أندرويد " +
-                    "للتطبيقات التي تختارها أنت، ويقترح مسودة رد تنسخها وترسلها بنفسك. لا يرسل رسائل ولا يرد ولا ينقر ولا يمرّر شيئًا خارج الهاتف. " +
-                    "لا يستخدم خدمة إمكانية الوصول لهذا الغرض. قد تُخفي بعض التطبيقات النص، وقد لا تظهر كل الرسائل. " +
-                    "المحتوى الحساس (رموز التحقق وكلمات المرور وأرقام البطاقات) لا يُسجَّل. الاحتفاظ قصير ويمكنك الإيقاف والمسح في أي وقت.",
+                "هذا التطبيق لا يقرأ إشعاراتك ولا يستخدم خدمة إمكانية الوصول لهذا الغرض. أنت من يعطيه النص: شارك نصًا إليه من أي تطبيق، " +
+                    "أو اختر ملف محادثة مُصدَّر. يُحفظ نص مقنَّع على هذا الهاتف فقط ويُقترح عليك مسودة رد تنسخها وترسلها بنفسك. " +
+                    "لا يرسل ولا يرد ولا ينقر ولا يمرّر شيئًا خارج الهاتف. المحتوى الحساس (رموز التحقق وكلمات المرور وأرقام البطاقات) لا يُحفظ.",
             )
-        }
-        item {
-            Text(if (access) "وصول الإشعارات: مفعّل" else "وصول الإشعارات: غير مفعّل (يُمنح من إعدادات أندرويد فقط)")
-            Button(onClick = { ctx.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) }) {
-                Text("فتح إعدادات وصول الإشعارات")
-            }
+            Button(onClick = { picker.launch(arrayOf("text/*")) }) { Text("اختيار ملف محادثة (نص)") }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(checked = settings.captureEnabled, onCheckedChange = {
-                    if (it) { settings.captureEnabled = true } else { engine.stopCapture() }
-                    tick++
-                })
-                Text("الاستشعار " + if (settings.captureEnabled) "يعمل" else "متوقف (افتراضي)")
+                Switch(checked = settings.draftNotifications, onCheckedChange = { settings.draftNotifications = it; tick++ })
+                Text("إشعارات المسودات المقترحة " + if (settings.draftNotifications) "تعمل" else "متوقفة (افتراضي)")
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { engine.wipeLog(); settings.clearSeen(); note = "تم مسح السجل"; tick++ }) { Text("مسح السجل") }
+                OutlinedButton(onClick = { engine.wipeLog(); note = "تم مسح السجل"; tick++ }) { Text("مسح السجل") }
                 listOf(1, 6, 24).forEach { h ->
                     OutlinedButton(onClick = { settings.retentionHours = h; tick++ }) {
                         Text("احتفاظ $h س" + if (settings.retentionHours == h) " ✓" else "")
@@ -110,13 +109,6 @@ private fun ViewerScreen() {
                 }
             }
             if (note.isNotEmpty()) Text(note)
-        }
-        item { Text("التطبيقات (كلها متوقفة افتراضيًا)", style = MaterialTheme.typography.titleMedium) }
-        items(apps, key = { it.pkg }) { app ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(checked = settings.isSelected(app.pkg), onCheckedChange = { settings.setSelected(app.pkg, it); tick++ })
-                Column { Text(app.label); Text(app.pkg, style = MaterialTheme.typography.bodySmall) }
-            }
         }
         item {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

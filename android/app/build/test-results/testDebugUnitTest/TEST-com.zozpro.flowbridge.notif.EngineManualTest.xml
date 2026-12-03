@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.zozpro.flowbridge.notif.EngineManualTest" tests="10" skipped="0" failures="0" errors="0" timestamp="2026-12-03T15:15:54" hostname="modal" time="0.412">
+  <properties/>
+  <testcase name="duplicatesAreSkippedAndAudited" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.111"/>
+  <testcase name="worksWhileCaptureSwitchAndAppSelectionAreOff" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.005"/>
+  <testcase name="draftsAreCappedAndOnlyForSafeCategories" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.007"/>
+  <testcase name="draftsAreOffByDefaultPath" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.002"/>
+  <testcase name="unavailableContentGetsNoDraft" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.0"/>
+  <testcase name="ownerDecisionCategoriesGetNoDraft" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.0"/>
+  <testcase name="batchIsBoundedAndNothingIsStoredInPlainText" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.254"/>
+  <testcase name="retentionStillPrunesImports" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.003"/>
+  <testcase name="sensitiveTextIsNeverStored" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.001"/>
+  <testcase name="maskingAndTruncationApply" classname="com.zozpro.flowbridge.notif.EngineManualTest" time="0.022"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

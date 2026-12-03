@@ -37,6 +37,32 @@ class Engine(
         return Outcome.CAPTURED
     }
 
+    /**
+     * Explicit user action (share or file import). Skips the capture switch and per-app selection because the user
+     * handed us this text. Keeps dedup, classification, masking, truncation, retention and audit.
+     */
+    fun ingestManual(items: List<Pair<String, String>>, source: String): ManualResult {
+        var dup = 0
+        var sens = 0
+        val stored = ArrayList<Entry>()
+        for ((rawTitle, rawText) in items.take(Importer.MAX_MESSAGES)) {
+            val key = Dedup.sha256Hex("$source|$rawTitle|$rawText")
+            if (!dedup.firstSeen(key)) { dup++; continue }
+            val category = Classifier.categorize(rawTitle + "\n" + rawText)
+            val sensitive = category == Category.SENSITIVE
+            if (sensitive) sens++
+            val title = if (sensitive) "" else Redact.mask(rawTitle).take(MAX_TITLE)
+            val text = if (sensitive) "" else Redact.mask(rawText).take(MAX_TEXT)
+            prune()
+            val now = clock()
+            val avail = text.isNotBlank() && !sensitive
+            log.append(listOf(now.toString(), source, source, now.toString(), title, text, avail.toString(), category.name))
+            stored.add(Entry(now, source, source, now, title, text, avail, category))
+        }
+        audit("IMPORTED", source, "stored=${stored.size} dup=$dup sensitive=$sens")
+        return ManualResult(stored, dup, sens)
+    }
+
     /** Entries inside the retention window, newest last. Older ones are deleted from the file. */
     fun entries(): List<Entry> {
         prune()
