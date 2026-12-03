@@ -15,11 +15,15 @@ test("handoff seeding fetches only the JSON fields it reads, not whole result/in
 
 test("only the scheduled run_next path is throttled; accept and QA paths always seed", () => {
   assert.equal((src.match(/seedAcceptedCompanyHandoffs\(owner, true\)/g) || []).length, 1);
-  assert.match(src, /if \(action === "run_next"\) \{\s*const handoffDispatch = await seedAcceptedCompanyHandoffs\(owner, true\)/);
+  // v70 runs stale-task recovery and the managed-app worker before seeding; the
+  // throttled call must still be the one inside the run_next handler.
+  const runNext = src.slice(src.indexOf('if (action === "run_next")'));
+  assert.match(runNext, /seedAcceptedCompanyHandoffs\(owner, true\)/);
   assert.match(seed, /throttle && minIntervalMs && Date\.now\(\) - lastHandoffSeedAt < minIntervalMs/);
   assert.match(seed, /ZOZ_HANDOFF_SEED_MIN_INTERVAL_SEC/);
 });
 
 test("run_next never picks a queued task without a department (avoids department_id=eq.null 400 loop)", () => {
-  assert.match(src, /status=eq\.queued&department_id=not\.is\.null&select=\*&order=priority\.asc/);
+  // The not_before backoff filter must not reintroduce the eq.null 400 loop.
+  assert.match(src, /status=eq\.queued&department_id=not\.is\.null" \+ notBeforeQueueFilter/);
 });
