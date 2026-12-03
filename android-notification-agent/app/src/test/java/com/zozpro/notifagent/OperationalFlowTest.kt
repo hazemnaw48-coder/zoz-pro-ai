@@ -30,7 +30,6 @@ class OperationalFlowTest {
         var cfg = AgentConfig(captureEnabled = true, replyEnabled = true, replyWhitelist = setOf("ahmed"))
         val engine = Engine(store, { cfg })
         val gate = ReplyGate(attempts)
-        val pipeline = AutoReplyPipeline(store, gate) { cfg }
         val sent = ArrayList<String>()
         val sender = ReplySender { _, _, text -> sent += text; ReplyResult.SENT }
 
@@ -48,11 +47,12 @@ class OperationalFlowTest {
         step("3_classify", merged.category == Category.PRICE && merged.lang == Lang.AR, "cat=${merged.category} lang=${merged.lang}")
         step("3_summary_ar", merged.summary.contains("Ahmed") || merged.summary.contains("رسائل"), merged.summary)
 
-        // 4. Auto path stays OFF: the pipeline attempts nothing and logs nothing.
-        val autoResult = pipeline.handle(entryId, T0 + 20_000, sender)
-        step("4_auto_off", autoResult == null && attempts.all().isEmpty() && sent.isEmpty(), "pipeline=$autoResult attempts=0 sent=0")
+        // 4. No auto-send exists at all (owner directive 2026-12-03 03:18): the configuration carries no auto
+        // switch, so no setting, toggle or pipeline can make the app send by itself.
+        val autoFields = AgentConfig::class.java.declaredFields.map { it.name }.filter { it.startsWith("auto") }
+        step("4_no_autosend_path", autoFields.isEmpty(), "auto_fields=$autoFields")
 
-        // 5. Manual reply without owner approval is blocked and the block is logged (without the text).
+        // 5. Even fully enabled and allowlisted, a draft the owner has not approved can never leave the phone.
         val unapproved = gate.send(merged, cfg, T0 + 30_000, sender)
         step("5_manual_needs_approval", unapproved == ReplyResult.BLOCKED_NOT_APPROVED && sent.isEmpty(), "result=$unapproved")
 
@@ -72,27 +72,27 @@ class OperationalFlowTest {
         val groupResult = gate.send(ApprovalGate.approve(groupEntry, T0 + 61_000), cfg, T0 + 62_000, sender)
         step("7_group_blocked", groupResult == ReplyResult.BLOCKED_GROUP && sent.size == 1, "result=$groupResult")
 
-        // 8. A sensitive message (OTP) is refused by the safety policy even with auto ON for an allowlisted chat.
-        cfg = cfg.copy(autoEnabled = true)
-        val otp = dm("رمز التحقق بتاعك 123456", who = "Bank", key = "k-bank", t = T0 + 70_000)
+        // 8. A sensitive message (OTP) is stored, flagged for the owner's review, and cannot be sent unapproved.
         cfg = cfg.copy(replyWhitelist = setOf("ahmed", "bank"))
-        val r8 = engine.process(otp, T0 + 70_000)
-        val otpResult = pipeline.handle(r8.stored.single(), T0 + 71_000, sender)
-        step("8_sensitive_blocked", otpResult == ReplyResult.BLOCKED_SENSITIVE && sent.size == 1, "result=$otpResult")
-        cfg = cfg.copy(autoEnabled = false)
+        val r8 = engine.process(dm("رمز التحقق بتاعك 123456", who = "Bank", key = "k-bank", t = T0 + 70_000), T0 + 70_000)
+        val otpEntry = store.all().first { it.id == r8.stored.single() }
+        val flagged = SafetyPolicy.review(otpEntry) != null
+        val otpSend = gate.send(otpEntry, cfg, T0 + 71_000, sender)
+        step("8_sensitive_flagged", flagged && otpSend == ReplyResult.BLOCKED_NOT_APPROVED && sent.size == 1,
+            "flag=$flagged gate=$otpSend")
 
-        // 9. STOP NOW (same triple-off as Runtime.setCapture(false)): new capture is skipped and the gate refuses
+        // 9. STOP NOW (same switch-off as Runtime.setCapture(false)): new capture is skipped and the gate refuses
         // before any send. The gate checks the reply switch first, so the refusal is BLOCKED_REPLY_OFF.
-        cfg = cfg.copy(captureEnabled = false, replyEnabled = false, autoEnabled = false)
+        cfg = cfg.copy(captureEnabled = false, replyEnabled = false)
         val r9 = engine.process(dm("hello again", t = T0 + 80_000), T0 + 80_000)
-        val stopResult = gate.send(store.all().first { !it.isGroup }, cfg, T0 + 81_000, sender)
+        val stopResult = gate.send(store.all().first { it.id == entryId }, cfg, T0 + 81_000, sender)
         step("9_stop_now", r9.skipped == SkipReason.CAPTURE_OFF && stopResult == ReplyResult.BLOCKED_REPLY_OFF && sent.size == 1,
             "skip=${r9.skipped} gate=$stopResult")
 
         // 10. Analytics are computed from the real local data of this run.
         val stats = Analytics.compute(store.all(), attempts.all(), T0 + 90_000)
         step("10_analytics", stats.savedItems == 3 && stats.manualSent == 1 && stats.autoSent == 0 &&
-            stats.blocked >= 3 && stats.failed == 0, stats.toString())
+            stats.blocked >= 3 && stats.autoSent == 0 && stats.failed == 0, stats.toString())
 
         // 11. Health snapshot reflects the stopped state and the clean failure record.
         val health = Health.snapshot(store.all(), attempts.all(), cfg, null, T0 + 90_000)

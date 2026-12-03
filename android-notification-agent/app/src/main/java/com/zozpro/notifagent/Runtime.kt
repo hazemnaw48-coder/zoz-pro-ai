@@ -4,7 +4,6 @@ import android.content.Context
 import com.zozpro.notifagent.core.AgentConfig
 import com.zozpro.notifagent.core.Engine
 import com.zozpro.notifagent.core.FileAttemptLog
-import com.zozpro.notifagent.core.AutoReplyPipeline
 import com.zozpro.notifagent.core.ReplyGate
 import com.zozpro.notifagent.core.FileLogStore
 import com.zozpro.notifagent.core.SettingsStore
@@ -18,13 +17,12 @@ class Runtime private constructor(ctx: Context) {
     val engine = Engine(log, { settings.load() })
     val attempts = FileAttemptLog(File(dir, "reply-attempts.txt"))
     val replyGate = ReplyGate(attempts)
-    val autoPipeline = AutoReplyPipeline(log, replyGate) { settings.load() }
     @Volatile var lastNotificationMs: Long = 0L
     @Volatile var lastError: String? = null
 
     /** STOP NOW also turns replying off and drops every live reply action. */
     fun setCapture(on: Boolean) {
-        settings.save(if (on) settings.load().copy(captureEnabled = true) else settings.load().copy(captureEnabled = false, replyEnabled = false, autoEnabled = false))
+        settings.save(if (on) settings.load().copy(captureEnabled = true) else settings.load().copy(captureEnabled = false, replyEnabled = false))
         if (!on) ReplyDispatcher.clear()
     }
     fun update(f: (AgentConfig) -> AgentConfig) { settings.save(f(settings.load())) }
