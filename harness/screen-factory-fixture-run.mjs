@@ -22,7 +22,7 @@
 const OWNER = "3361f235-cf85-4678-b7ab-87068f06c207";
 const PROJECT_REF = process.env.PROJECT_REF || "oxyzxbkwhafzaztraowc";
 const SOURCE_REPO = process.env.SOURCE_REPO || "hazemnaw48-coder/zoz-content-production-studio-source";
-const WORKFLOW = ".github/workflows/native-product-factory.yml";
+const WORKFLOW = "native-product-factory.yml"; // dispatch API takes the file name or numeric id, not the repo path
 const LEASE_MS = 10 * 60 * 1000;
 const MAX_RETRIES = 2;
 const RETRY_BACKOFF_MS = 5 * 60 * 1000;
@@ -200,8 +200,9 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
     }
     const code = await generateScreenSource(project, screen);
     const sha = await commitFiles("factory(" + FIXTURE_KEY + "): implement screen " + screen.screen_key, code.files);
-    const dispatch = await dispatchBuild();
+    // record the idempotency key BEFORE dispatch: a post-commit failure must replay this commit, never duplicate it
     await db(`UPDATE zoz_pro_android_app_projects SET metadata=metadata||${j({ last_factory_generation_request_id: jobId, last_factory_generation_commit: sha, last_factory_generation_model: code.model, last_factory_generation_at: new Date().toISOString() })}, updated_at=now() WHERE id=${esc(project.id)}`);
+    const dispatch = await dispatchBuild();
     const build = await db(`INSERT INTO zoz_pro_android_app_builds (owner_id,project_id,version_name,branch,commit_sha,build_status,artifact_name,metadata) VALUES (${esc(OWNER)},${esc(project.id)},'0.0.0-fixture',${esc(FIXTURE_BRANCH)},${esc(sha)},'queued',${esc(FIXTURE_KEY + "-android_web")},${j({ factory_code_generation: true, model: code.model, workflow: WORKFLOW, factory_job_id: jobId, screen_key: screen.screen_key, fixture: true })}) RETURNING id`);
     await jobUpdate(jobId, { status: "running", branch_name: FIXTURE_BRANCH, commit_sha: sha, result: { ...(job.result || {}), lease: lease(workerId), phase: "building", run_misses: 0, writer: { request_id: jobId, model: code.model, files: code.files.map(f => f.path), workflow_dispatch: dispatch, build_record_id: build[0].id } } });
     return { ok: true, commit: sha, dispatch };
@@ -341,7 +342,10 @@ async function main() {
   for (let i = 0; i < jobs.length; i++) {
     const jobId = jobs[i];
     if (i === 0 && SCREEN_COUNT === 1) {
-      const failed = await executeJob(jobId, project, screensById, { failFirst: true });
+      const drillJob = await jobGet(jobId);
+      const drillDone = drillJob?.result?.retry_drill_done === true;
+      const failed = await executeJob(jobId, project, screensById, { failFirst: !drillDone });
+      if (!drillDone) await jobUpdate(jobId, { result: { ...((await jobGet(jobId)).result || {}), retry_drill_done: true } });
       note("retry_path_proven", { job: jobId, first_attempt: failed });
       await jobUpdate(jobId, { result: { ...((await jobGet(jobId)).result || {}), next_retry_at: new Date().toISOString() } }); // skip the 5-min backoff for the fixture
     }
