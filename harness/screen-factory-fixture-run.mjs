@@ -191,6 +191,13 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
   try {
     if (failFirst) throw new Error("writer_simulated_outage"); // exercises retry/recovery for real
     // writer idempotency, same as adapter: request_id = job id
+    // job-scoped record first: a post-commit failure (dispatch lost, run cancelled) replays THIS commit
+    if (job.commit_sha) {
+      note("writer_idempotent_hit", { job: jobId, commit: job.commit_sha, scope: "job" });
+      const dispatch = await dispatchBuild();
+      await jobUpdate(jobId, { status: "running", branch_name: FIXTURE_BRANCH, result: { ...((await jobGet(jobId)).result || {}), lease: lease(workerId + "-idem"), phase: "building", run_misses: 0, idempotent: true, redispatch: dispatch } });
+      return { ok: true, idempotent: true, commit: job.commit_sha };
+    }
     const projRows = await db(`SELECT metadata FROM zoz_pro_android_app_projects WHERE id=${esc(project.id)} LIMIT 1`);
     const meta = projRows[0]?.metadata || {};
     if (meta.last_factory_generation_request_id === jobId) {
@@ -358,6 +365,14 @@ async function main() {
     note("executed", { job: jobId, ...run });
     if (!run.ok && !run.retried) throw new Error("execute_failed_" + jobId);
     evidence.jobs.push({ job_id: jobId, commit_sha: run.commit || null });
+    // the workflow cancels in-progress runs per branch+product: gate the next dispatch on this build
+    if (run.ok && i < jobs.length - 1) {
+      while (Date.now() < deadline) {
+        const t = await tickJob(jobId, project);
+        if (t.status === "succeeded" || t.status === "failed") { note("gated_terminal", { job: jobId, status: t.status, workflow_run_id: t.workflow_run_id || null }); if (t.status !== "succeeded") throw new Error("gated_build_failed_" + jobId); break; }
+        await sleep(20000);
+      }
+    }
   }
 
   // 5. recovery drill on the last building job: expire its lease artificially, recover, re-lease via tick
