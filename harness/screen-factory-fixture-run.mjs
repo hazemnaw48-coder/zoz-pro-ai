@@ -344,7 +344,7 @@ async function main() {
     if (i === 0 && SCREEN_COUNT === 1) {
       const drillJob = await jobGet(jobId);
       const drillDone = drillJob?.result?.retry_drill_done === true;
-      const failed = await executeJob(jobId, project, screensById, { failFirst: !drillDone });
+      const failed = await executeJob(jobId, project, screensById, { failFirst: !drillDone && Number(drillJob?.payload?.retry_count || 0) === 0 });
       if (!drillDone) await jobUpdate(jobId, { result: { ...((await jobGet(jobId)).result || {}), retry_drill_done: true } });
       note("retry_path_proven", { job: jobId, first_attempt: failed });
       await jobUpdate(jobId, { result: { ...((await jobGet(jobId)).result || {}), next_retry_at: new Date().toISOString() } }); // skip the 5-min backoff for the fixture
