@@ -17,9 +17,12 @@ object Classifier {
     }
 
     fun detectLang(s: String): Lang {
-        val letters = s.count { it.isLetter() }
+        // Judge real words only: emails, URLs and token-like strings are stripped first so a
+        // captured secret cannot flip an Arabic conversation to English drafts.
+        val t = Redact.stripForLang(s)
+        val letters = t.count { it.isLetter() }
         if (letters == 0) return Lang.AR
-        val ar = s.count { it in '\u0600'..'\u06FF' }
+        val ar = t.count { it in '\u0600'..'\u06FF' }
         return if (ar * 2 >= letters) Lang.AR else Lang.EN
     }
 
