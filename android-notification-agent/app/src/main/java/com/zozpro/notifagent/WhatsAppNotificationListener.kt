@@ -1,0 +1,58 @@
+package com.zozpro.notifagent
+
+import android.app.Notification
+import android.os.Build
+import android.os.Bundle
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import com.zozpro.notifagent.core.RawLine
+import com.zozpro.notifagent.core.RawNotification
+import com.zozpro.notifagent.core.WaApp
+
+/**
+ * Reads WhatsApp / WhatsApp Business notifications as Android shows them, after the user grants Notification access.
+ * Reads only the notification title and text. Never clicks, replies, dismisses, or opens WhatsApp data.
+ * Capture is off by default and re-checked on every notification, so the Stop switch takes effect immediately.
+ */
+class WhatsAppNotificationListener : NotificationListenerService() {
+
+    @Suppress("DEPRECATION")
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val s = sbn ?: return
+        val app = WaApp.fromPackage(s.packageName) ?: return
+        val rt = Runtime.get(applicationContext)
+        if (!rt.settings.load().captureEnabled) return
+        val n = s.notification ?: return
+        val extras = n.extras
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = (extras?.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: extras?.getCharSequence(Notification.EXTRA_TEXT))?.toString()
+        val lines = ArrayList<RawLine>()
+        val parcels = extras?.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (parcels != null) {
+            for (parcel in parcels) {
+                val b = parcel as? Bundle ?: continue
+                val t = b.getCharSequence("text")?.toString() ?: continue
+                var sender: String? = null
+                if (Build.VERSION.SDK_INT >= 28) {
+                    sender = b.getParcelable<android.app.Person>("sender_person")?.name?.toString()
+                }
+                if (sender == null) sender = b.getCharSequence("sender")?.toString()
+                lines += RawLine(sender, t, b.getLong("time", s.postTime))
+            }
+        }
+        val key = (n.shortcutId ?: s.tag ?: title ?: "").ifEmpty { "unknown" }
+        val raw = RawNotification(
+            app = app,
+            conversationKey = key,
+            title = title,
+            text = text,
+            lines = lines,
+            isGroup = extras?.getBoolean("android.isGroupConversation", false) ?: false,
+            isGroupSummary = (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0,
+            isOngoing = (n.flags and Notification.FLAG_ONGOING_EVENT) != 0,
+            isCall = n.category == Notification.CATEGORY_CALL,
+            postedAtMs = s.postTime
+        )
+        try { rt.engine.process(raw, System.currentTimeMillis()) } catch (_: Exception) { /* never crash the listener */ }
+    }
+}
