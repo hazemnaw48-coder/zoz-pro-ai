@@ -14,6 +14,12 @@ android {
         versionCode = 50
         versionName = "0.9.10"
     }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".sbstest"
+            versionNameSuffix = "-sbs-test"
+        }
+    }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
