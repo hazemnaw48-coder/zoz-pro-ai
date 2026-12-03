@@ -360,7 +360,7 @@ async function main() {
 
   // 6. tick until all jobs reach a terminal state
   const pending = new Set(jobs);
-  const deadline = Date.now() + 30 * 60 * 1000;
+  const deadline = Date.now() + (SCREEN_COUNT > 1 ? 55 : 25) * 60 * 1000;
   while (pending.size && Date.now() < deadline) {
     for (const jobId of [...pending]) {
       const r = await tickJob(jobId, project);
