@@ -21,6 +21,7 @@ import { normalizeOpportunityInput, normalizeIntelligenceInput, OPPORTUNITY_STAT
 import { normalizeContactInput, CONTACT_STATUSES } from "./crm.js";
 import { normalizeOutreachInput, OUTREACH_STATUSES } from "./outreach.js";
 import { isAuthorized, sendUnauthorized } from "./auth.js";
+import { handleOperatorRequest } from "./operator/mount.js";
 import { assertTaskCanReceiveCommand, normalizeTaskVerificationInput } from "./workflow.js";
 import { assignTask, evaluateExecutionGate } from "./orchestrator.js";
 import { getContentFactoryStatus } from "./content-factory.js";
@@ -915,6 +916,7 @@ async function serveStatic(req, res, url) {
 export async function handleRequest(req, res) {
   try {
     const url = new URL(req.url, `http://${req.headers.host ?? "localhost"}`);
+    if (url.pathname.startsWith("/operator/")) return await handleOperatorRequest(req, res, url);
     if (url.pathname.startsWith("/api/")) {
       const retryableMutation = isRetryableStateMutation(req, url);
       // Anonymous requests must not occupy the shared write lock.

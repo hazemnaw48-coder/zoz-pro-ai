@@ -1,0 +1,66 @@
+{
+  "label": "LOCAL. SIMULATED_INSTINCT_CONSUMER, not Instinct. Scheduled pull (200 ms), not instant push.",
+  "pollMs": 200,
+  "timeline": [
+    {
+      "step": "webhook arrival",
+      "iso": "2026-12-01T10:07:50.866Z",
+      "msSinceArrival": 0
+    },
+    {
+      "step": "processed (succeeded)",
+      "iso": "2026-12-01T10:07:50.967Z",
+      "msSinceArrival": 101
+    },
+    {
+      "step": "notification created",
+      "iso": "2026-12-01T10:07:50.967Z",
+      "msSinceArrival": 101
+    },
+    {
+      "step": "consumer pulled (delivered)",
+      "iso": "2026-12-01T10:07:51.076Z",
+      "msSinceArrival": 210
+    },
+    {
+      "step": "consumer ack with result",
+      "iso": "2026-12-01T10:07:51.081Z",
+      "msSinceArrival": 215
+    }
+  ],
+  "ackMsAfterCreate": 114,
+  "notification": {
+    "id": "N-00001",
+    "type": "job_update",
+    "state": "acked",
+    "attempts": 1,
+    "createdAt": 1796119670967,
+    "deliveredAt": 1796119671076,
+    "ackedAt": 1796119671081,
+    "nextAttemptAt": 1796119670967,
+    "lastError": null,
+    "result": {
+      "status": "ok",
+      "note": "SIMULATED_INSTINCT_CONSUMER received job_update for J-0001"
+    }
+  },
+  "consumerLog": [
+    {
+      "at": 1796119671079,
+      "id": "N-00001",
+      "type": "job_update",
+      "attempt": 1,
+      "outcome": "handled"
+    },
+    {
+      "at": 1796119671083,
+      "id": "N-00001",
+      "outcome": "acked"
+    }
+  ],
+  "ms": {
+    "processedToNotification": 0,
+    "notificationToAck": 114,
+    "arrivalToAck": 215
+  }
+}

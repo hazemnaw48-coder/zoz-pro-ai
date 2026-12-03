@@ -1,0 +1,80 @@
+{
+  "label": "LOCAL process-level proof. MOCK_ADAPTER_NOT_WHATSAPP. Not Meta, not live, polling is not push.",
+  "steps": [
+    {
+      "step": "webhook POST to server A",
+      "iso": "2026-12-01T10:01:17.797Z",
+      "t": 1796119277798
+    },
+    {
+      "step": "job stored, worker not run yet",
+      "iso": "2026-12-01T10:01:17.826Z",
+      "t": 1796119277826
+    },
+    {
+      "step": "server A SIGKILLed",
+      "iso": "2026-12-01T10:01:17.835Z",
+      "t": 1796119277835
+    },
+    {
+      "step": "server B started on same data dir",
+      "iso": "2026-12-01T10:01:18.062Z",
+      "t": 1796119278062
+    },
+    {
+      "step": "processed by server B (job_state succeeded)",
+      "iso": "2026-12-01T10:01:18.165Z",
+      "t": 1796119278165,
+      "eventTs": 1796119278162
+    },
+    {
+      "step": "read (events_read ack)",
+      "iso": "2026-12-01T10:01:18.170Z",
+      "t": 1796119278170,
+      "eventTs": 1796119278169
+    },
+    {
+      "step": "follow-up sent (mock adapter)",
+      "iso": "2026-12-01T10:01:18.173Z",
+      "t": 1796119278173
+    }
+  ],
+  "webhookStatus": 200,
+  "badSignatureStatus": 401,
+  "replayStatus": 200,
+  "queuedBeforeCrash": {
+    "queued": 1
+  },
+  "followup": {
+    "ok": true,
+    "status": "sent",
+    "error": null
+  },
+  "finalCounts": {
+    "succeeded": 1
+  },
+  "adapter": "MOCK_ADAPTER_NOT_WHATSAPP",
+  "outbox": [
+    {
+      "jobId": "J-0001",
+      "status": "sent",
+      "adapter": "MOCK_ADAPTER_NOT_WHATSAPP"
+    },
+    {
+      "jobId": "J-0001",
+      "status": "sent",
+      "adapter": "MOCK_ADAPTER_NOT_WHATSAPP"
+    },
+    {
+      "jobId": "J-0001",
+      "status": "sent",
+      "adapter": "MOCK_ADAPTER_NOT_WHATSAPP"
+    },
+    {
+      "jobId": "J-0001",
+      "status": "sent",
+      "adapter": "MOCK_ADAPTER_NOT_WHATSAPP"
+    }
+  ],
+  "totalMs": 376
+}
