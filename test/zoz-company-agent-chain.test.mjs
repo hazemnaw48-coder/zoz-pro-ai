@@ -184,7 +184,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
         if (row) Object.assign(row, body);
         return null;
       }
-      if (state.runsToday) return state.runsToday;
+      if (state.runsToday) return typeof state.runsToday === "function" ? state.runsToday() : state.runsToday;
       return [];
     }
     if (table === "zoz_pro_agent_memory") {
@@ -470,4 +470,23 @@ chainTest("controls: unauthenticated callers cannot change controls", async () =
     const res = await call(world, { action: "set_autonomy_controls", paused: false }, { auth: false });
     assert.equal(res.status, 401);
   });
+});
+
+chainTest("controls: concurrent-tick race is closed by the post-claim recount (cap never exceeded, no model call)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: 1 } });
+  // Pre-check sees 0 runs (a concurrent tick has not inserted yet); by the time our run
+  // row exists the other tick's run is visible too, so the recount sees 2 > cap 1.
+  let reads = 0;
+  world.state.runsToday = () => (++reads === 1 ? [] : [{ id: "other-tick" }, { id: "ours" }]);
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false);
+    assert.equal(data.blocked, "daily_run_cap_reached_after_claim");
+  });
+  assert.equal(world.state.modelCalls, 0, "no model call after the cap was exceeded");
+  const task = world.state.tasks.get("task-ctl");
+  assert.equal(task.status, "queued", "task returned to the queue");
+  assert.equal(task.input._dispatch.lease_token, null);
+  assert.ok([...world.state.runs.values()].every((r) => r.status === "failed" && r.error_summary === "daily_run_cap_exceeded_after_claim"));
 });

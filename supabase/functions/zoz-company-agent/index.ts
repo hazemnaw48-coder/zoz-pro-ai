@@ -1875,6 +1875,16 @@ Deno.serve(async (req: Request) => {
         run = Array.isArray(runRows) ? runRows[0] : runRows;
         if (!run?.id) throw new Error("Could not create agent run audit record.");
 
+        // Cap race guard: the pre-check above is count-then-act, so concurrent ticks can
+        // both pass it. Re-count AFTER our run row exists; if the cap is exceeded, abort
+        // before any model call and put the task back. Concurrent ticks that both see an
+        // overshoot both abort, so the cap is never exceeded (it may under-run instead).
+        if (controls.daily_run_cap !== null && (await countRunsToday(owner, controls.daily_run_cap + 2)) > controls.daily_run_cap) {
+          await rest("zoz_pro_agent_runs?id=eq." + run.id + "&owner_id=eq." + encodeURIComponent(owner), { method: "PATCH", body: JSON.stringify({ status: "failed", finished_at: new Date().toISOString(), error_summary: "daily_run_cap_exceeded_after_claim" }) }).catch(() => null);
+          await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.running" + leaseGuardFilter(lease), { method: "PATCH", body: JSON.stringify({ status: "queued", started_at: null, input: mergeDispatch(task.input, { ...lease, lease_token: null, lease_expires_at: null, attempts: Math.max(0, lease.attempts - 1) }), updated_at: new Date().toISOString() }) }).catch(() => null);
+          return reply({ ok: true, ran: false, blocked: "daily_run_cap_reached_after_claim", daily_run_cap: controls.daily_run_cap });
+        }
+
         output = await runGemini(prompt);
         if (!output || typeof output !== "object" || !clean(output.summary, 1200)) {
           throw new Error("Agent returned an incomplete deliverable.");

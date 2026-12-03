@@ -38,3 +38,25 @@ Affected: a Cloud Run service (Dockerfile and cloudbuild.yaml exist in repo), it
 - Risks: duplicate execution (mitigated by durable claim, in-flight guard, lease guard, max-instances=1); load (10 commands per sweep); wrong runtime flags leave it "cloud-run-misconfigured".
 - Rollback: unset ZOZ_PRO_EXECUTION_RUNTIME or set max-instances=0 / delete the scheduler job; command rows stay in Supabase and are idempotently skipped when completed.
 - Open question: whether this worker adds anything over the existing Supabase cron path. It handles the panel's control commands (health-check, project-summary), not company department tasks.
+
+
+## E. Update after PR #124 review (owner review 16:33 EET)
+### E1. Naming: this is a company-agent pause, NOT a global kill switch
+The pause flag and daily cap are read only at the top of zoz-company-agent `run_next`. That covers the company task loop and the managed-app command worker it runs (both sit behind that guard). It does NOT cover:
+| Writer | Own stop control | Covered by pause flag |
+|---|---|---|
+| zoz-pro-agent autonomous worker (15-min Supabase cron) | none verified by me | NO |
+| zoz-screen-factory / source-write | none found (retry caps only) | NO |
+| operator-pump (#98) | its own kill scopes (external_comms, spend) per prior report, NOT re-verified | NO |
+| zoz-whatsapp-control | emergency_stop per prior report (is_enabled=false), NOT re-verified | NO |
+| Vercel panel worker | disabled | n/a |
+Status: GLOBAL STOP = NOT BUILT. A real one needs the same check in each writer above (separate PRs, one per function, each with tests), or disabling the Supabase cron jobs (an infra change that needs owner approval).
+
+### E2. Daily cap race
+`daily_run_cap` is count-then-act. Fix in this PR: after the run row is created, the run count is re-read; if it exceeds the cap the run is marked failed (`daily_run_cap_exceeded_after_claim`), the task goes back to `queued`, and no model call happens. Two concurrent ticks that both overshoot both abort, so the cap is never exceeded (it can under-run). Tested with a simulated race (fake REST, not real concurrency). NOT TESTED against real concurrent cron runs. Do not enable the cap in production until a live concurrency test is approved.
+
+### E3. Dead-letter alert
+`autonomy_status` reports `dead_lettered_today` (pull, read-only). A push alert needs an outbound channel (WhatsApp/email), which is an external send and needs separate owner approval. Status: PULL ONLY, push NOT BUILT.
+
+### E4. CI compatibility
+CI `ZOZ Pro CI` runs `npm test` on Node 20, which cannot import `.ts`. The retry-sim test now skips explicitly on old Node (like the department-executions suite) instead of failing. Simulated with `--no-experimental-strip-types`: 15 skipped, 0 failed. Real logic runs on Node >= 22.18.
