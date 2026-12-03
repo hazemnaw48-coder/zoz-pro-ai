@@ -160,6 +160,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
       if (method === "PATCH") return patchTask(path, body);
       // GET variants
       if (path.includes("updated_at=lt.")) return []; // stale sweep
+      if (path.includes("error_message=like.")) return state.deadLetters || [];
       if (path.includes("status=eq.queued&department_id=not.is.null")) {
         return [...state.tasks.values()].filter((t) => t.status === "queued" && t.department_id);
       }
@@ -183,6 +184,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
         if (row) Object.assign(row, body);
         return null;
       }
+      if (state.runsToday) return state.runsToday;
       return [];
     }
     if (table === "zoz_pro_agent_memory") {
@@ -394,4 +396,78 @@ chainTest("boundary: unauthenticated calls are rejected; model cannot self-autho
     const badAction = await call(world, { action: "delete_everything" });
     assert.equal(badAction.status, 400);
   } finally { globalThis.fetch = prevFetch; }
+});
+
+// --- Autonomy controls: pause flag, daily cap, status, default unchanged ------
+const stagedQueued = () => ({
+  id: "task-ctl", owner_id: OWNER, department_id: "dept-research",
+  title: "موجز تجريبي", objective: "اختبار", priority: 100, status: "queued", approval_required: false,
+  input: { task_type: "general", execution: { operation: "produce_research_brief" }, owner_authorized_internal_work: true, external_actions_authorized: false },
+  created_at: "2026-12-03T10:00:00.000Z"
+});
+async function withWorld(world, fn) {
+  const prev = globalThis.fetch; globalThis.fetch = world.fetch;
+  try { return await fn(); } finally { globalThis.fetch = prev; }
+}
+
+chainTest("controls: paused flag stops run_next before any claim, model call or write", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: true, daily_run_cap: null } });
+  await withWorld(world, async () => {
+    const res = await call(world, { action: "run_next" });
+    const data = await res.json();
+    assert.equal(data.ran, false); assert.equal(data.paused, true); assert.equal(data.blocked, "autonomy_paused");
+  });
+  assert.equal(world.state.tasks.get("task-ctl").status, "queued");
+  assert.equal(world.state.modelCalls, 0);
+  assert.equal(world.state.runs.size, 0);
+});
+
+chainTest("controls: daily cap reached stops run_next; below the cap it still runs", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: 2 } });
+  world.state.runsToday = [{ id: "r1" }, { id: "r2" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false); assert.equal(data.blocked, "daily_run_cap_reached");
+  });
+  assert.equal(world.state.modelCalls, 0);
+  world.state.runsToday = [{ id: "r1" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
+});
+
+chainTest("controls: no control row keeps current behavior (run_next runs)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true); assert.equal(data.status, "completed");
+  });
+});
+
+chainTest("controls: set_autonomy_controls validates, persists, and is owner-session only; autonomy_status reports counts", async () => {
+  const world = makeWorld();
+  world.state.deadLetters = [{ id: "d1" }, { id: "d2" }];
+  world.state.runsToday = [{ id: "r1" }];
+  await withWorld(world, async () => {
+    const bad = await call(world, { action: "set_autonomy_controls", paused: true, daily_run_cap: -1 });
+    assert.equal(bad.status, 400);
+    const ok = await (await call(world, { action: "set_autonomy_controls", paused: true, daily_run_cap: 5 })).json();
+    assert.equal(ok.ok, true); assert.equal(ok.controls.paused, true); assert.equal(ok.controls.daily_run_cap, 5);
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.controls.paused, true); assert.equal(st.runs_today, 1); assert.equal(st.dead_lettered_today, 2);
+    // the unpaused update goes through the same row (no duplicate row)
+    await call(world, { action: "set_autonomy_controls", paused: false, daily_run_cap: null });
+    assert.equal([...world.state.memory.values()].filter((r) => r.memory_key === "company_autonomy_controls").length, 1);
+  });
+});
+
+chainTest("controls: unauthenticated callers cannot change controls", async () => {
+  const world = makeWorld();
+  await withWorld(world, async () => {
+    const res = await call(world, { action: "set_autonomy_controls", paused: false }, { auth: false });
+    assert.equal(res.status, 401);
+  });
 });

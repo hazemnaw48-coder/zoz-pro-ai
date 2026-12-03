@@ -905,6 +905,26 @@ async function writeCompanyMemory(owner:string,key:string,title:string,content:R
   })}).catch(()=>null);
   return {memory_key:key,verified_at:check.updated_at};
 }
+// --- Autonomy controls (owner-set pause flag + daily run cap) ----------------
+// Stored as one row in the existing zoz_pro_agent_memory table (no schema
+// change). No row means no control: behavior is exactly as before.
+const AUTONOMY_CONTROLS_KEY="company_autonomy_controls";
+async function readAutonomyControls(owner:string):Promise<{paused:boolean,daily_run_cap:number|null,configured:boolean}> {
+  const row=await readCompanyMemory(owner,AUTONOMY_CONTROLS_KEY);
+  if(!row)return {paused:false,daily_run_cap:null,configured:false};
+  const c=row.content&&typeof row.content==="object"?row.content:{};
+  const cap=Number((c as any).daily_run_cap);
+  return {paused:(c as any).paused===true,daily_run_cap:Number.isInteger(cap)&&cap>=0?cap:null,configured:true};
+}
+function utcDayStartIso():string{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())).toISOString();}
+async function countRunsToday(owner:string,limit:number):Promise<number>{
+  const rows=await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&started_at=gte."+encodeURIComponent(utcDayStartIso())+"&select=id&limit="+limit);
+  return Array.isArray(rows)?rows.length:0;
+}
+async function countDeadLetteredToday(owner:string):Promise<number>{
+  const rows=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.failed&error_message=like."+encodeURIComponent(DEAD_LETTER_PREFIX+"*")+"&updated_at=gte."+encodeURIComponent(utcDayStartIso())+"&select=id&limit=500");
+  return Array.isArray(rows)?rows.length:0;
+}
 async function executeCompanyDepartmentAction(owner:string,agent:any,task:any,ctx:any,req:Request,scheduledToken:string) {
   const input=task?.input&&typeof task.input==="object"?task.input:{};
   const e=input.execution&&typeof input.execution==="object"?input.execution:null;
@@ -1644,7 +1664,32 @@ Deno.serve(async (req: Request) => {
       return reply({ ok: true, task_id: taskId, status: patch.status, handoff_dispatch: handoffDispatch });
     }
 
+    if (action === "autonomy_status") {
+      const controls = await readAutonomyControls(owner);
+      return reply({ ok: true, controls, runs_today: await countRunsToday(owner, 1000), dead_lettered_today: await countDeadLetteredToday(owner), day_start_utc: utcDayStartIso() });
+    }
+
+    if (action === "set_autonomy_controls") {
+      if (scheduled) return reply({ ok: false, error: "Autonomy controls can only be changed by an authenticated owner session." }, 403);
+      const paused = body?.paused === true;
+      const capRaw = body?.daily_run_cap;
+      const cap = capRaw === null || capRaw === undefined ? null : Number(capRaw);
+      if (cap !== null && !(Number.isInteger(cap) && cap >= 0 && cap <= 1000)) return reply({ ok: false, error: "daily_run_cap must be null or an integer 0..1000." }, 400);
+      const existing = await readCompanyMemory(owner, AUTONOMY_CONTROLS_KEY);
+      const payload = { owner_id: owner, memory_key: AUTONOMY_CONTROLS_KEY, project: "ZOZ Pro", title: "Company autonomy controls", content: { paused, daily_run_cap: cap }, status: "active", updated_at: new Date().toISOString() };
+      if (existing?.id) await rest("zoz_pro_agent_memory?id=eq." + encodeURIComponent(String(existing.id)) + "&owner_id=eq." + encodeURIComponent(owner), { method: "PATCH", body: JSON.stringify(payload) });
+      else await rest("zoz_pro_agent_memory", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(payload) });
+      return reply({ ok: true, controls: await readAutonomyControls(owner) });
+    }
+
     if (action === "run_next") {
+      let controls: { paused: boolean; daily_run_cap: number | null; configured: boolean };
+      try { controls = await readAutonomyControls(owner); }
+      catch { return reply({ ok: true, ran: false, blocked: "autonomy_controls_unreadable" }); } // fail closed
+      if (controls.paused) return reply({ ok: true, ran: false, paused: true, blocked: "autonomy_paused" });
+      if (controls.daily_run_cap !== null && (await countRunsToday(owner, controls.daily_run_cap + 1)) >= controls.daily_run_cap) {
+        return reply({ ok: true, ran: false, blocked: "daily_run_cap_reached", daily_run_cap: controls.daily_run_cap });
+      }
       const staleCutoff=new Date(Date.now()-20*60*1000).toISOString();
       const staleTasks=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running&updated_at=lt."+encodeURIComponent(staleCutoff)+"&select=id,input&order=updated_at.asc&limit=5");
       let recoveredStale=0, deadLettered=0;
