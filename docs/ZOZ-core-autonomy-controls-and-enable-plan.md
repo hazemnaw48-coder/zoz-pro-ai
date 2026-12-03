@@ -102,3 +102,35 @@ Notes and limits:
 - The fake model returns a fixed handoff to digital_products, so handoff TARGET variety is not covered here; the per-target mapping is covered by the adapter tests in zoz-department-executions (36/36).
 - LIVE-TESTED on production (15:47, synthetic task): research, operations, executive only. The other 15 are LOCAL FAKE HARNESS only.
 - On Node < 22.18 (CI runs Node 20) the matrix is not registered and the chain suite skips explicitly.
+
+## H. Stage 4 (owner directive 16:50 EET): exactly what exists and what does not
+Status words: VERIFIED LOCAL = automated test on Node 22 with fake fetch/REST. NOT TESTED = no test. Nothing here is deployed or live-tested.
+
+### H1. Stop (partially global, NOT complete)
+Guard reads the one row `company_autonomy_controls` (`paused:true`), fails closed if unreadable.
+| Path | Guarded | Evidence |
+|---|---|---|
+| zoz-company-agent: every action except status / autonomy_status / set_autonomy_controls (scheduled `run_next` and manual intake/review) | YES | VERIFIED LOCAL (chain tests) |
+| managed-app command worker (runs inside company `run_next`) | YES, indirectly | VERIFIED LOCAL by code order |
+| zoz-pro-agent scheduled `autonomous_run` | YES | VERIFIED LOCAL (test/zoz-autonomy-stop-other-functions.test.mjs) |
+| zoz-pro-agent manual run_management_cycle, create_draft, dispatch_flow_prompt, books_monitor, record_book_snapshot, update_book_record, evaluate_latest_video | YES (423) | VERIFIED LOCAL for 6 of them; evaluate_latest_video and record_book_snapshot are in the guard list but have no test |
+| zoz-pro-agent read-only analyze actions | not guarded on purpose | VERIFIED LOCAL |
+| zoz-pro-youtube-analytics scheduled `autopilot_run`, `live_monitor_run` | YES | VERIFIED LOCAL |
+| youtube `autopilot_handoff` | no guard needed: source returns disabled:true without work | read from source |
+| youtube-analytics manual actions (43 action names: channel sync, upload, privacy changes, intake) | NO | NOT TESTED, NOT BUILT |
+| zoz-screen-factory, zoz-app-factory-source-write, zoz-managed-app-control HTTP actions, zoz-pro-device-agent, zoz-tool-gateway, zoz-pro-agent-control, canva adapters, tiktok-ads, factory-build, provision-private-repo | NO | NOT BUILT. screen-factory and source-write are owner-session-only; guards need the supabase-js clients faked first |
+| zoz-whatsapp-control | own emergency_stop / is_enabled (not re-verified) | REPORTED |
+| Supabase cron jobs themselves (the scheduler) | cannot be stopped from code | NOT BUILT; stopping cron needs owner action in the Supabase dashboard (infra) |
+So: a pause covers the company agent, the autonomous worker and the autopilot/live-monitor crons. It is NOT a complete global stop. Do not call it one.
+
+### H2. Daily cap
+Not atomic in the database (no lock or unique constraint, no RPC; adding one needs a DB change that is not allowed here). Mitigation: post-claim recount (aborts on overshoot) plus a local race harness (4 parallel ticks, 20 rounds, caps 1 and 2: tasks started never above cap, rows never above 2 x cap). Status: BEST-EFFORT, VERIFIED LOCAL only against the fake REST layer, NOT TESTED against real concurrent Postgres. Unsuitable for unattended runs.
+
+### H3. Budget
+Built: `monthly_run_cap` (agent runs per UTC month), enforced before claim and again after claim, VERIFIED LOCAL. This is a USAGE budget, not money. NOT built: currency budget. `budget_monthly` on agents is still only displayed; run rows still hard-code `estimated_cost: 0`; real provider cost is not measured. A money budget needs cost accounting per call: NOT BUILT.
+
+### H4. Bug found and fixed in this stage
+A stored `daily_run_cap: null` was read as 0, so a task loop with "no cap" saved through `set_autonomy_controls` would block every `run_next` ("daily_run_cap_reached"). Regression test added. The previous #124 head has this bug.
+
+### H5. Dead-letter alerting
+In-system only: event rows `company_task_dead_lettered` and counters in `autonomy_status`. No push alert (that is an external send). Nothing polls these rows. NOT BUILT: any delivery to the owner.

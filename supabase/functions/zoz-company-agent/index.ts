@@ -909,18 +909,22 @@ async function writeCompanyMemory(owner:string,key:string,title:string,content:R
 // Stored as one row in the existing zoz_pro_agent_memory table (no schema
 // change). No row means no control: behavior is exactly as before.
 const AUTONOMY_CONTROLS_KEY="company_autonomy_controls";
-async function readAutonomyControls(owner:string):Promise<{paused:boolean,daily_run_cap:number|null,configured:boolean}> {
+async function readAutonomyControls(owner:string):Promise<{paused:boolean,daily_run_cap:number|null,monthly_run_cap:number|null,configured:boolean}> {
   const row=await readCompanyMemory(owner,AUTONOMY_CONTROLS_KEY);
-  if(!row)return {paused:false,daily_run_cap:null,configured:false};
+  if(!row)return {paused:false,daily_run_cap:null,monthly_run_cap:null,configured:false};
   const c=row.content&&typeof row.content==="object"?row.content:{};
   const cap=Number((c as any).daily_run_cap);
-  return {paused:(c as any).paused===true,daily_run_cap:Number.isInteger(cap)&&cap>=0?cap:null,configured:true};
+  const mcap=Number((c as any).monthly_run_cap);
+  return {paused:(c as any).paused===true,daily_run_cap:(c as any).daily_run_cap!==null&&(c as any).daily_run_cap!==undefined&&Number.isInteger(cap)&&cap>=0?cap:null,monthly_run_cap:(c as any).monthly_run_cap!==null&&(c as any).monthly_run_cap!==undefined&&Number.isInteger(mcap)&&mcap>=0?mcap:null,configured:true};
 }
 function utcDayStartIso():string{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate())).toISOString();}
-async function countRunsToday(owner:string,limit:number):Promise<number>{
-  const rows=await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&started_at=gte."+encodeURIComponent(utcDayStartIso())+"&select=id&limit="+limit);
+function utcMonthStartIso():string{const d=new Date();return new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),1)).toISOString();}
+async function countRunsSince(owner:string,sinceIso:string,limit:number):Promise<number>{
+  const rows=await rest("zoz_pro_agent_runs?owner_id=eq."+encodeURIComponent(owner)+"&started_at=gte."+encodeURIComponent(sinceIso)+"&select=id&limit="+limit);
   return Array.isArray(rows)?rows.length:0;
 }
+const countRunsToday=(owner:string,limit:number)=>countRunsSince(owner,utcDayStartIso(),limit);
+const countRunsThisMonth=(owner:string,limit:number)=>countRunsSince(owner,utcMonthStartIso(),limit);
 async function countDeadLetteredToday(owner:string):Promise<number>{
   const rows=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.failed&error_message=like."+encodeURIComponent(DEAD_LETTER_PREFIX+"*")+"&updated_at=gte."+encodeURIComponent(utcDayStartIso())+"&select=id&limit=500");
   return Array.isArray(rows)?rows.length:0;
@@ -1683,7 +1687,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "autonomy_status") {
       const controls = await readAutonomyControls(owner);
-      return reply({ ok: true, controls, runs_today: await countRunsToday(owner, 1000), dead_lettered_today: await countDeadLetteredToday(owner), day_start_utc: utcDayStartIso() });
+      return reply({ ok: true, controls, runs_today: await countRunsToday(owner, 1000), runs_this_month: await countRunsThisMonth(owner, 100000), dead_lettered_today: await countDeadLetteredToday(owner), day_start_utc: utcDayStartIso() });
     }
 
     if (action === "set_autonomy_controls") {
@@ -1692,20 +1696,27 @@ Deno.serve(async (req: Request) => {
       const capRaw = body?.daily_run_cap;
       const cap = capRaw === null || capRaw === undefined ? null : Number(capRaw);
       if (cap !== null && !(Number.isInteger(cap) && cap >= 0 && cap <= 1000)) return reply({ ok: false, error: "daily_run_cap must be null or an integer 0..1000." }, 400);
+      const mRaw = body?.monthly_run_cap;
+      const mcap = mRaw === null || mRaw === undefined ? null : Number(mRaw);
+      if (mcap !== null && !(Number.isInteger(mcap) && mcap >= 0 && mcap <= 100000)) return reply({ ok: false, error: "monthly_run_cap must be null or an integer 0..100000." }, 400);
       const existing = await readCompanyMemory(owner, AUTONOMY_CONTROLS_KEY);
-      const payload = { owner_id: owner, memory_key: AUTONOMY_CONTROLS_KEY, project: "ZOZ Pro", title: "Company autonomy controls", content: { paused, daily_run_cap: cap }, status: "active", updated_at: new Date().toISOString() };
+      const payload = { owner_id: owner, memory_key: AUTONOMY_CONTROLS_KEY, project: "ZOZ Pro", title: "Company autonomy controls", content: { paused, daily_run_cap: cap, monthly_run_cap: mcap }, status: "active", updated_at: new Date().toISOString() };
       if (existing?.id) await rest("zoz_pro_agent_memory?id=eq." + encodeURIComponent(String(existing.id)) + "&owner_id=eq." + encodeURIComponent(owner), { method: "PATCH", body: JSON.stringify(payload) });
       else await rest("zoz_pro_agent_memory", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(payload) });
       return reply({ ok: true, controls: await readAutonomyControls(owner) });
     }
 
     if (action === "run_next") {
-      let controls: { paused: boolean; daily_run_cap: number | null; configured: boolean };
+      let controls: { paused: boolean; daily_run_cap: number | null; monthly_run_cap: number | null; configured: boolean };
       try { controls = await readAutonomyControls(owner); }
       catch { return reply({ ok: true, ran: false, blocked: "autonomy_controls_unreadable" }); } // fail closed
       if (controls.paused) return reply({ ok: true, ran: false, paused: true, blocked: "autonomy_paused" });
       if (controls.daily_run_cap !== null && (await countRunsToday(owner, controls.daily_run_cap + 1)) >= controls.daily_run_cap) {
         return reply({ ok: true, ran: false, blocked: "daily_run_cap_reached", daily_run_cap: controls.daily_run_cap });
+      }
+      // Monthly USAGE budget (agent runs per UTC month). This limits runs, not currency: real cost is not measured.
+      if (controls.monthly_run_cap !== null && (await countRunsThisMonth(owner, controls.monthly_run_cap + 1)) >= controls.monthly_run_cap) {
+        return reply({ ok: true, ran: false, blocked: "monthly_run_budget_reached", monthly_run_cap: controls.monthly_run_cap });
       }
       const staleCutoff=new Date(Date.now()-20*60*1000).toISOString();
       const staleTasks=await rest("zoz_pro_company_tasks?owner_id=eq."+encodeURIComponent(owner)+"&status=eq.running&updated_at=lt."+encodeURIComponent(staleCutoff)+"&select=id,input&order=updated_at.asc&limit=5");
@@ -1897,7 +1908,7 @@ Deno.serve(async (req: Request) => {
         // both pass it. Re-count AFTER our run row exists; if the cap is exceeded, abort
         // before any model call and put the task back. Concurrent ticks that both see an
         // overshoot both abort, so the cap is never exceeded (it may under-run instead).
-        if (controls.daily_run_cap !== null && (await countRunsToday(owner, controls.daily_run_cap + 2)) > controls.daily_run_cap) {
+        if ((controls.daily_run_cap !== null && (await countRunsToday(owner, controls.daily_run_cap + 2)) > controls.daily_run_cap) || (controls.monthly_run_cap !== null && (await countRunsThisMonth(owner, controls.monthly_run_cap + 2)) > controls.monthly_run_cap)) {
           await rest("zoz_pro_agent_runs?id=eq." + run.id + "&owner_id=eq." + encodeURIComponent(owner), { method: "PATCH", body: JSON.stringify({ status: "failed", finished_at: new Date().toISOString(), error_summary: "daily_run_cap_exceeded_after_claim" }) }).catch(() => null);
           await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + "&status=eq.running" + leaseGuardFilter(lease), { method: "PATCH", body: JSON.stringify({ status: "queued", started_at: null, input: mergeDispatch(task.input, { ...lease, lease_token: null, lease_expires_at: null, attempts: Math.max(0, lease.attempts - 1) }), updated_at: new Date().toISOString() }) }).catch(() => null);
           return reply({ ok: true, ran: false, blocked: "daily_run_cap_reached_after_claim", daily_run_cap: controls.daily_run_cap });

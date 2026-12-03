@@ -188,6 +188,11 @@ function makeWorld({ stagedTasks = [], seedParents = [], agentKey = "research_le
         if (row) Object.assign(row, body);
         return null;
       }
+      if (state.runsMonth) {
+        const since = decodeURIComponent(/started_at=gte\.([^&]+)/.exec(path)?.[1] || "");
+        const d = new Date(); const dayStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+        if (since && since !== dayStart) return state.runsMonth;
+      }
       if (state.runsToday) return typeof state.runsToday === "function" ? state.runsToday() : state.runsToday;
       return [];
     }
@@ -597,3 +602,42 @@ if (handler && SPECIALTIES) {
   }
   test("matrix: summary table", () => { console.log("MATRIX_JSON " + JSON.stringify(matrixRows)); });
 }
+
+chainTest("budget: monthly run budget blocks run_next when reached and does not when below (usage budget, not currency)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: null, monthly_run_cap: 3 } });
+  world.state.runsMonth = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false); assert.equal(data.blocked, "monthly_run_budget_reached");
+  });
+  assert.equal(world.state.modelCalls, 0);
+  world.state.runsMonth = [{ id: "a" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
+});
+
+chainTest("budget: set_autonomy_controls validates and persists monthly_run_cap; autonomy_status reports runs_this_month", async () => {
+  const world = makeWorld();
+  world.state.runsMonth = [{ id: "a" }, { id: "b" }];
+  await withWorld(world, async () => {
+    assert.equal((await call(world, { action: "set_autonomy_controls", paused: false, monthly_run_cap: -5 })).status, 400);
+    const ok = await (await call(world, { action: "set_autonomy_controls", paused: false, daily_run_cap: 5, monthly_run_cap: 50 })).json();
+    assert.equal(ok.controls.monthly_run_cap, 50);
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.runs_this_month, 2);
+  });
+});
+
+chainTest("controls: a stored null cap means no cap (regression: null must not be read as 0)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: null, monthly_run_cap: null } });
+  await withWorld(world, async () => {
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.controls.daily_run_cap, null); assert.equal(st.controls.monthly_run_cap, null);
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
+});

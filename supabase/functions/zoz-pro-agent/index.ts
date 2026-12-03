@@ -39,6 +39,17 @@ function json(data: unknown, status = 200) {
   });
 }
 function fail(message: string, status = 400) { return json({ ok: false, error: message }, status); }
+
+// Owner-set autonomy stop (row company_autonomy_controls in zoz_pro_agent_memory, same row the
+// zoz-company-agent pause uses). Returns a reason string when work must not run, else null.
+// Unreadable controls fail closed.
+async function autonomyStopReason(ownerId: string): Promise<string | null> {
+  try {
+    const rows = await db("zoz_pro_agent_memory?owner_id=eq." + encodeURIComponent(ownerId) + "&memory_key=eq.company_autonomy_controls&select=content&order=updated_at.desc&limit=1");
+    const c = Array.isArray(rows) && rows[0] ? rows[0].content : null;
+    return c && typeof c === "object" && c.paused === true ? "autonomy_paused" : null;
+  } catch { return "autonomy_controls_unreadable"; }
+}
 function clean(value: unknown, max = 1000) {
   return String(value ?? "").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
 }
@@ -2913,10 +2924,18 @@ Deno.serve(async (req: Request) => {
   if (action === "autonomous_run") {
     const scheduledUser = await scheduledOwner(req);
     if (!scheduledUser) return fail("الطلب الآلي غير مصادق عليه.", 401);
+    const stopReason = await autonomyStopReason(scheduledUser.id);
+    if (stopReason) return json({ ok: true, ran: false, paused: true, blocked: stopReason });
     return await autonomousRun(req, scheduledUser, body);
   }
   const user = await owner(req);
   if (!user) return fail("يلزم تسجيل الدخول بحساب مالك ZOZ Pro المؤكد في مشروع الإنتاج.", 401);
+  // While autonomy is paused, owner-triggered actions that write, dispatch or run cycles are refused too.
+  // Read-only analysis actions stay available.
+  if (["evaluate_latest_video", "create_draft", "run_management_cycle", "books_monitor", "record_book_snapshot", "update_book_record", "dispatch_flow_prompt"].includes(action)) {
+    const stopReason = await autonomyStopReason(user.id);
+    if (stopReason) return json({ ok: false, paused: true, blocked: stopReason, action }, 423);
+  }
   try {
     if (action === "analyze") return await analyze(req, user, body);
     if (action === "analyze_tiktok_account") {
