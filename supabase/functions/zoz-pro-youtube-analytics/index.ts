@@ -42,6 +42,17 @@ function json(data: unknown, status = 200) {
   });
 }
 function fail(error: string, status = 400) { return json({ ok: false, error }, status); }
+
+// Owner-set autonomy stop (row company_autonomy_controls in zoz_pro_agent_memory, same row the
+// zoz-company-agent pause uses). Returns a reason string when work must not run, else null.
+// Unreadable controls fail closed.
+async function autonomyStopReason(ownerId: string): Promise<string | null> {
+  try {
+    const rows = await db("zoz_pro_agent_memory?owner_id=eq." + encodeURIComponent(ownerId) + "&memory_key=eq.company_autonomy_controls&select=content&order=updated_at.desc&limit=1");
+    const c = Array.isArray(rows) && rows[0] ? rows[0].content : null;
+    return c && typeof c === "object" && c.paused === true ? "autonomy_paused" : null;
+  } catch { return "autonomy_controls_unreadable"; }
+}
 function dbHeaders() {
   const h: Record<string, string> = { apikey: SERVICE_KEY, "content-type": "application/json" };
   if (!SERVICE_KEY.startsWith("sb_secret_")) h.authorization = "Bearer " + SERVICE_KEY;
@@ -1377,6 +1388,7 @@ async function managedChannelDashboard(u:any){
 }
 async function runLiveMonitor(req:Request){
  const u=await owner(req);if(!u)return fail("Scheduled live-monitor authentication failed.",401);
+ {const stop=await autonomyStopReason(u.id);if(stop)return json({ok:true,ran:false,paused:true,blocked:stop});}
  const token=req.headers.get("x-zoz-autopilot-token")||"";
  const startDate=new Date(Date.now()-30*86400000).toISOString().slice(0,10);
  const endDate=new Date(Date.now()-3*86400000).toISOString().slice(0,10);
@@ -1412,6 +1424,7 @@ async function runLiveMonitor(req:Request){
 async function runAutopilot(req: Request) {
   const u = await owner(req);
   if (!u) return fail("Scheduled automation authentication failed.", 401);
+  { const stop = await autonomyStopReason(u.id); if (stop) return json({ ok: true, ran: false, paused: true, blocked: stop }); }
   const token = req.headers.get("x-zoz-autopilot-token") || "";
   const endDate = new Date(Date.now() - 3 * 86400000).toISOString().slice(0, 10);
   const startDate = new Date(Date.parse(endDate + "T00:00:00Z") - 27 * 86400000).toISOString().slice(0, 10);

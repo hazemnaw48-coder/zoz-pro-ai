@@ -77,7 +77,7 @@ function jsonResponse(value, status = 200) {
   });
 }
 
-function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
+function makeWorld({ stagedTasks = [], seedParents = [], agentKey = "research_lead", extraToolKeys = [] } = {}) {
   const state = {
     tasks: new Map(stagedTasks.map((t) => [t.id, t])),
     taskSeq: 0,
@@ -92,7 +92,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
   const deptResearch = { id: "dept-research", department_key: "research" };
   const deptDigital = { id: "dept-digital", department_key: "digital_products" };
   const researchAgent = {
-    id: "agent-research", agent_key: "research_lead", department_id: "dept-research",
+    id: "agent-research", agent_key: agentKey, department_id: "dept-research",
     name_ar: "وكيل البحث", role_title: "Research Lead", mission: "اختبار", status: "active"
   };
   const qaAgent = {
@@ -103,7 +103,11 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
     id: "agent-dpm", agent_key: "digital_product_manager", department_id: "dept-digital",
     name_ar: "وكيل المنتجات", role_title: "DPM", mission: "اختبار", status: "active"
   };
-  const catalogKeys = ["supabase", "gemini", "youtube_data_api", "tiktok_display_api", "zoz_company_runtime", "zoz_tool_gateway"];
+  const ceoAgent = {
+    id: "agent-ceo", agent_key: "ceo", department_id: "dept-exec",
+    name_ar: "المدير التنفيذي", role_title: "CEO", mission: "اختبار", status: "active"
+  };
+  const catalogKeys = [...new Set(["supabase", "gemini", "youtube_data_api", "tiktok_display_api", "zoz_company_runtime", "zoz_tool_gateway", ...extraToolKeys])];
   const catalog = catalogKeys.map((k) => ({ id: "tool-" + k, tool_key: k, name: k, integration_status: "available", capabilities: [] }));
   const connections = catalogKeys.map((k) => ({
     tool_id: "tool-" + k, connection_status: "connected",
@@ -143,7 +147,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
     }
     if (table === "zoz_pro_company_agents") {
       const byKey = filterValue(path, /agent_key=eq\.([^&]+)/);
-      if (byKey) return [qaAgent].filter((a) => a.agent_key === byKey);
+      if (byKey) return [researchAgent, qaAgent, dpmAgent, ceoAgent].filter((a) => a.agent_key === byKey).slice(0, 1);
       const byId = filterValue(path, /[?&]id=eq\.([^&]+)/);
       if (byId) return [researchAgent, qaAgent, dpmAgent].filter((a) => a.id === byId);
       const byDept = filterValue(path, /department_id=eq\.([^&]+)/);
@@ -159,7 +163,8 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
       }
       if (method === "PATCH") return patchTask(path, body);
       // GET variants
-      if (path.includes("updated_at=lt.")) return []; // stale sweep
+      if (path.includes("updated_at=lt.")) return state.staleTasks || []; // stale sweep
+      if (path.includes("error_message=like.")) return state.deadLetters || [];
       if (path.includes("status=eq.queued&department_id=not.is.null")) {
         return [...state.tasks.values()].filter((t) => t.status === "queued" && t.department_id);
       }
@@ -183,6 +188,12 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
         if (row) Object.assign(row, body);
         return null;
       }
+      if (state.runsMonth) {
+        const since = decodeURIComponent(/started_at=gte\.([^&]+)/.exec(path)?.[1] || "");
+        const d = new Date(); const dayStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+        if (since && since !== dayStart) return state.runsMonth;
+      }
+      if (state.runsToday) return typeof state.runsToday === "function" ? state.runsToday() : state.runsToday;
       return [];
     }
     if (table === "zoz_pro_agent_memory") {
@@ -233,6 +244,9 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
         profile: { display_name: "حساب اختبار", username: "test", follower_count: 100, likes_count: 500, video_count: 20 },
         videos: [{ id: "v1", title: "فيديو اختبار", view_count: 1000, like_count: 50, comment_count: 5, share_count: 2 }] }
     ];
+    if (table === "zoz_pro_books") return [{ id: "book-1", title: "كتاب اختبار", format: "ebook", kdp_status: "live", asin: "B000TEST01", price_amount: 4.99, price_currency: "USD", status_source: "synthetic", last_verified_at: "2026-12-02T00:00:00Z", updated_at: "2026-12-02T00:00:00Z" }];
+    if (table === "zoz_pro_book_snapshots") return [{ book_id: "book-1", observed_at: "2026-12-02T00:00:00Z", period_start: "2026-11-01", period_end: "2026-11-30", units_sold: 3, orders_count: 3, pages_read: 100, royalties_amount: 5, royalties_currency: "USD" }];
+    if (table === "zoz_pro_video_intake_assets") return [{ id: "asset-1", channel_id: "UCaaaaaaaaaaaaaaaaaaaaaa", title: "أصل اختبار", status: "uploaded_private", youtube_processing_status: "succeeded", updated_at: "2026-12-02T00:00:00Z" }];
     if (table === "fieldops_companies") return [];
     if (table === "zoz_tiktok_ads_connections") return [];
     if (table === "zoz_tiktok_ads_campaign_drafts") return [];
@@ -243,6 +257,7 @@ function makeWorld({ stagedTasks = [], seedParents = [] } = {}) {
 
   const fetch = async (url, init = {}) => {
     const u = String(url);
+    if (state.jitterMs) await new Promise((r) => setTimeout(r, Math.random() * state.jitterMs)); // real async interleaving
     if (u.includes("/auth/v1/user")) return jsonResponse({ id: OWNER });
     if (u.includes("api.cloudflare.com")) {
       state.modelCalls += 1;
@@ -394,4 +409,235 @@ chainTest("boundary: unauthenticated calls are rejected; model cannot self-autho
     const badAction = await call(world, { action: "delete_everything" });
     assert.equal(badAction.status, 400);
   } finally { globalThis.fetch = prevFetch; }
+});
+
+// --- Autonomy controls: pause flag, daily cap, status, default unchanged ------
+const stagedQueued = () => ({
+  id: "task-ctl", owner_id: OWNER, department_id: "dept-research",
+  title: "موجز تجريبي", objective: "اختبار", priority: 100, status: "queued", approval_required: false,
+  input: { task_type: "general", execution: { operation: "produce_research_brief" }, owner_authorized_internal_work: true, external_actions_authorized: false },
+  created_at: "2026-12-03T10:00:00.000Z"
+});
+async function withWorld(world, fn) {
+  const prev = globalThis.fetch; globalThis.fetch = world.fetch;
+  try { return await fn(); } finally { globalThis.fetch = prev; }
+}
+
+chainTest("controls: paused flag stops run_next before any claim, model call or write", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: true, daily_run_cap: null } });
+  await withWorld(world, async () => {
+    const res = await call(world, { action: "run_next" });
+    const data = await res.json();
+    assert.equal(data.ran, false); assert.equal(data.paused, true); assert.equal(data.blocked, "autonomy_paused");
+  });
+  assert.equal(world.state.tasks.get("task-ctl").status, "queued");
+  assert.equal(world.state.modelCalls, 0);
+  assert.equal(world.state.runs.size, 0);
+});
+
+chainTest("controls: daily cap reached stops run_next; below the cap it still runs", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: 2 } });
+  world.state.runsToday = [{ id: "r1" }, { id: "r2" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false); assert.equal(data.blocked, "daily_run_cap_reached");
+  });
+  assert.equal(world.state.modelCalls, 0);
+  world.state.runsToday = [{ id: "r1" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
+});
+
+chainTest("controls: no control row keeps current behavior (run_next runs)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true); assert.equal(data.status, "completed");
+  });
+});
+
+chainTest("controls: set_autonomy_controls validates, persists, and is owner-session only; autonomy_status reports counts", async () => {
+  const world = makeWorld();
+  world.state.deadLetters = [{ id: "d1" }, { id: "d2" }];
+  world.state.runsToday = [{ id: "r1" }];
+  await withWorld(world, async () => {
+    const bad = await call(world, { action: "set_autonomy_controls", paused: true, daily_run_cap: -1 });
+    assert.equal(bad.status, 400);
+    const ok = await (await call(world, { action: "set_autonomy_controls", paused: true, daily_run_cap: 5 })).json();
+    assert.equal(ok.ok, true); assert.equal(ok.controls.paused, true); assert.equal(ok.controls.daily_run_cap, 5);
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.controls.paused, true); assert.equal(st.runs_today, 1); assert.equal(st.dead_lettered_today, 2);
+    // the unpaused update goes through the same row (no duplicate row)
+    await call(world, { action: "set_autonomy_controls", paused: false, daily_run_cap: null });
+    assert.equal([...world.state.memory.values()].filter((r) => r.memory_key === "company_autonomy_controls").length, 1);
+  });
+});
+
+chainTest("controls: unauthenticated callers cannot change controls", async () => {
+  const world = makeWorld();
+  await withWorld(world, async () => {
+    const res = await call(world, { action: "set_autonomy_controls", paused: false }, { auth: false });
+    assert.equal(res.status, 401);
+  });
+});
+
+chainTest("controls: concurrent-tick race is closed by the post-claim recount (cap never exceeded, no model call)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: 1 } });
+  // Pre-check sees 0 runs (a concurrent tick has not inserted yet); by the time our run
+  // row exists the other tick's run is visible too, so the recount sees 2 > cap 1.
+  let reads = 0;
+  world.state.runsToday = () => (++reads === 1 ? [] : [{ id: "other-tick" }, { id: "ours" }]);
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false);
+    assert.equal(data.blocked, "daily_run_cap_reached_after_claim");
+  });
+  assert.equal(world.state.modelCalls, 0, "no model call after the cap was exceeded");
+  const task = world.state.tasks.get("task-ctl");
+  assert.equal(task.status, "queued", "task returned to the queue");
+  assert.equal(task.input._dispatch.lease_token, null);
+  assert.ok([...world.state.runs.values()].every((r) => r.status === "failed" && r.error_summary === "daily_run_cap_exceeded_after_claim"));
+});
+
+chainTest("controls: global pause refuses intake, review and run_next; status and controls stay available", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: true, daily_run_cap: null } });
+  await withWorld(world, async () => {
+    const enq = await call(world, { action: "enqueue_task", title: "x", description: "y", department_key: "research" });
+    assert.equal(enq.status, 423);
+    const rev = await call(world, { action: "review_task", task_id: "33333333-3333-4333-8333-333333333333", decision: "accept" });
+    assert.equal(rev.status, 423);
+    const run = await (await call(world, { action: "run_next" })).json();
+    assert.equal(run.ran, false); assert.equal(run.paused, true);
+    const st = await call(world, { action: "autonomy_status" });
+    assert.equal(st.status, 200);
+    const unpause = await (await call(world, { action: "set_autonomy_controls", paused: false })).json();
+    assert.equal(unpause.controls.paused, false);
+    const enq2 = await call(world, { action: "enqueue_task", title: "x", description: "y", department_key: "research" });
+    assert.equal(enq2.status, 200);
+  });
+  assert.equal(world.state.modelCalls, 0);
+});
+
+chainTest("controls: dead-letter writes an observable event row (stale recovery exhausted)", async () => {
+  const stale = { ...stagedQueued(), id: "task-stale", status: "running", input: { _system_retry_recovery_count: 2 } };
+  const world = makeWorld({ stagedTasks: [stale] });
+  world.state.staleTasks = [{ id: "task-stale", input: stale.input }];
+  await withWorld(world, async () => { await call(world, { action: "run_next" }); });
+  const t = world.state.tasks.get("task-stale");
+  assert.equal(t.status, "failed");
+  assert.ok(String(t.error_message).startsWith("dead_letter:"));
+  const ev = world.state.events.find((e) => e.event_type === "company_task_dead_lettered");
+  assert.ok(ev, "dead-letter event recorded");
+  assert.equal(ev.payload.task_id, "task-stale");
+  assert.equal(ev.payload.reason, "stale_recovery_exhausted");
+});
+
+for (const cap of [1, 2]) {
+  chainTest("controls: concurrency harness, cap " + cap + ": N parallel ticks with random async interleaving never start more than the cap (20 rounds)", async () => {
+    let worstCompleted = 0;
+    for (let round = 0; round < 20; round++) {
+      const tasks = Array.from({ length: 4 }, (_, i) => ({ ...stagedQueued(), id: "task-c" + i, created_at: "2026-12-03T10:00:0" + i + ".000Z" }));
+      const world = makeWorld({ stagedTasks: tasks });
+      world.state.jitterMs = 6;
+      world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: cap } });
+      world.state.runsToday = () => [...world.state.runs.values()].filter((r) => r.started_at);
+      await withWorld(world, async () => {
+        await Promise.all(Array.from({ length: 4 }, () => call(world, { action: "run_next" }).then((r) => r.json())));
+      });
+      const live = [...world.state.runs.values()].filter((r) => r.status !== "failed" || r.error_summary !== "daily_run_cap_exceeded_after_claim");
+      worstCompleted = Math.max(worstCompleted, world.state.modelCalls);
+      assert.ok(world.state.modelCalls <= cap, "round " + round + ": model calls " + world.state.modelCalls + " > cap " + cap);
+      assert.ok(live.length <= 2 * cap /* each started task also records one peer-QA run, which is not gated */, "round " + round + ": live runs " + live.length);
+    }
+    assert.ok(worstCompleted <= cap);
+  });
+}
+
+// --- Per-department matrix: every registered specialty through the REAL handler ---
+// (fake REST + fake model, synthetic data; NOT live). Reports routing, execution, evidence, QA and
+// handoff per agent; the matrix is printed so the outcome per department is visible.
+import { TEST_BINDINGS } from "./department-cases.shared.mjs";
+let SPECIALTIES = null;
+try { SPECIALTIES = (await import("../supabase/functions/zoz-company-agent/department_executions.ts")).DEPARTMENT_SPECIALTIES; } catch { /* Node < 22.18 */ }
+const matrixRows = [];
+if (handler && SPECIALTIES) {
+  const toolKeys = [...new Set(Object.values(TEST_BINDINGS).flat())];
+  for (const [agentKey, spec] of Object.entries(SPECIALTIES)) {
+    test("matrix: " + agentKey + " (" + spec.operation + ") through run_next", async () => {
+      const staged = { ...stagedQueued(), id: "task-" + agentKey, input: { task_type: "general", execution: { operation: spec.operation }, owner_authorized_internal_work: true, external_actions_authorized: false } };
+      const parent = { id: staged.id, title: staged.title, objective: staged.objective, department_id: "dept-research", assigned_agent_id: "agent-research", priority: 100, handoffs: MODEL_OUTPUT.handoffs, collab_handoffs: null, summary: MODEL_OUTPUT.summary, depth: 0 };
+      const world = makeWorld({ stagedTasks: [staged], seedParents: [parent], agentKey, extraToolKeys: toolKeys });
+      let data = null, err = null;
+      await withWorld(world, async () => {
+        try { data = await (await call(world, { action: "run_next" })).json(); } catch (e) { err = e; }
+      });
+      const row = {
+        agent: agentKey, operation: spec.operation, ran: data?.ran === true, status: data?.status || data?.error || String(err?.message || "").slice(0, 60),
+        execution: data?.department_action?.status || "-", artifact: Boolean(data?.department_action?.artifact?.sha256),
+        qa: data?.independent_quality_review || "-", external_actions_performed: data?.output?.execution_trace?.external_actions_performed,
+        handoff_created: data?.handoff_dispatch?.created ?? "-"
+      };
+      matrixRows.push(row);
+      // Always true regardless of department: no external action, no model self-authorization.
+      assert.notEqual(row.external_actions_performed, true);
+      assert.equal(world.state.tasks.get(staged.id).input.external_actions_authorized, false);
+      // routing + execution + evidence + QA + auto-accept
+      assert.equal(row.ran, true, agentKey + " ran");
+      assert.equal(row.status, "completed", agentKey + " status");
+      assert.equal(row.execution, "succeeded", agentKey + " specialty execution");
+      assert.equal(row.artifact, true, agentKey + " artifact with SHA-256");
+      assert.equal(row.qa, "passed", agentKey + " independent QA");
+      assert.ok([...world.state.memory.keys()].includes("dept_specialty_" + agentKey), agentKey + " specialty row written");
+      // handoff: accepted task delivers a queued, internal-only child (target fixed to digital_products by the fake model)
+      assert.equal(row.handoff_created, 1, agentKey + " handoff created");
+      const child = [...world.state.tasks.values()].find((c) => c.input?.task_type === "approved_handoff");
+      assert.ok(child && child.status === "queued" && child.cost_limit === 0 && child.input.external_actions_authorized === false, agentKey + " child is queued and internal-only");
+    });
+  }
+  test("matrix: summary table", () => { console.log("MATRIX_JSON " + JSON.stringify(matrixRows)); });
+}
+
+chainTest("budget: monthly run budget blocks run_next when reached and does not when below (usage budget, not currency)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: null, monthly_run_cap: 3 } });
+  world.state.runsMonth = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, false); assert.equal(data.blocked, "monthly_run_budget_reached");
+  });
+  assert.equal(world.state.modelCalls, 0);
+  world.state.runsMonth = [{ id: "a" }];
+  await withWorld(world, async () => {
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
+});
+
+chainTest("budget: set_autonomy_controls validates and persists monthly_run_cap; autonomy_status reports runs_this_month", async () => {
+  const world = makeWorld();
+  world.state.runsMonth = [{ id: "a" }, { id: "b" }];
+  await withWorld(world, async () => {
+    assert.equal((await call(world, { action: "set_autonomy_controls", paused: false, monthly_run_cap: -5 })).status, 400);
+    const ok = await (await call(world, { action: "set_autonomy_controls", paused: false, daily_run_cap: 5, monthly_run_cap: 50 })).json();
+    assert.equal(ok.controls.monthly_run_cap, 50);
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.runs_this_month, 2);
+  });
+});
+
+chainTest("controls: a stored null cap means no cap (regression: null must not be read as 0)", async () => {
+  const world = makeWorld({ stagedTasks: [stagedQueued()] });
+  world.state.memory.set("company_autonomy_controls", { id: "mem-ctl", memory_key: "company_autonomy_controls", content: { paused: false, daily_run_cap: null, monthly_run_cap: null } });
+  await withWorld(world, async () => {
+    const st = await (await call(world, { action: "autonomy_status" })).json();
+    assert.equal(st.controls.daily_run_cap, null); assert.equal(st.controls.monthly_run_cap, null);
+    const data = await (await call(world, { action: "run_next" })).json();
+    assert.equal(data.ran, true);
+  });
 });
