@@ -28,8 +28,8 @@ data class MehwarRow(
 ) {
     /** Kind inference from the title (live titles seen: "Order status update", "New deliverable added", "Partial result delivered"). */
     val kind: String get() = when {
-        title.contains("deliverable", ignoreCase = true) && title.contains("partial", ignoreCase = true) -> "partial_deliverable"
-        title.contains("deliverable", ignoreCase = true) -> "deliverable_ready"
+        title.contains("deliver", ignoreCase = true) && title.contains("partial", ignoreCase = true) -> "partial_deliverable"
+        title.contains("deliver", ignoreCase = true) -> "deliverable_ready"
         title.contains("status", ignoreCase = true) -> "status_update"
         else -> "other"
     }

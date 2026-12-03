@@ -24,7 +24,7 @@ server-side. No new service is created: the table, the API and the inserting fun
   key never goes on the phone. MehwarPoller dedups by id (covers created_at ties), posts one local notification
   per new row, persists the watermark. On failure: exponential backoff (capped 6h), no crash.
 - Kind inference (no type column): title contains "status" -> status_update, "deliverable" -> deliverable_ready,
-  "partial"+"deliver"/"result" -> partial_deliverable, else other (icon/priority only; the full title/body still shown).
+  "partial"+"deliver" -> partial_deliverable, else other (icon/priority only; the full title/body still shown).
 - Optional write (OFF by default, owner decision pending): PATCH read_at when the owner opens the notification.
   RLS allows updating own rows; the adapter ships read-only.
 - Payload: MEHWAR order data only (order id, status, title/body). No WhatsApp content; the WhatsApp notification
