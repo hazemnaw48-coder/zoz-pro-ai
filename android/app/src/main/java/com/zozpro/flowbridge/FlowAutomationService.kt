@@ -106,6 +106,8 @@ class FlowAutomationService : AccessibilityService() {
     private var receiverRegistered = false
     private var controlInspectionScheduled = false
     private var agentPollScheduled = false
+    // Consecutive poll_jobs calls that returned no job; drives the idle backoff (see PollBackoff).
+    private var idlePollStreak = 0
     private var lastAccessibilityEventPackage = ""
     private var lastAccessibilityEventType = -1
     private var lastAccessibilityEventAtMs = 0L
@@ -297,6 +299,8 @@ class FlowAutomationService : AccessibilityService() {
      */
     private fun scheduleAgentPoll(delayMs: Long = 15000L) {
         if (agentPollScheduled || !isEnabled(this)) return
+        // Short delays come from real activity (job found, UI action, retry): go back to fast polling.
+        if (delayMs <= PollBackoff.ACTIVITY_DELAY_MS) idlePollStreak = 0
         agentPollScheduled = true
         handler.postDelayed({
             agentPollScheduled = false
@@ -546,7 +550,8 @@ class FlowAutomationService : AccessibilityService() {
                     }
                     scheduleAgentPoll(3000L)
                 } else {
-                    scheduleAgentPoll(15000L)
+                    idlePollStreak++
+                    scheduleAgentPoll(PollBackoff.idleDelayMs(idlePollStreak))
                 }
             }
         }
