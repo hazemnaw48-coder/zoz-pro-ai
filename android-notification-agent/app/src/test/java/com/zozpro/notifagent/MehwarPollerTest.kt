@@ -4,10 +4,17 @@ import com.zozpro.notifagent.mehwarpoll.*
 import org.junit.Assert.*
 import org.junit.Test
 
-/** JVM proof of the no-FCM MEHWAR polling logic (dedup, watermark, backoff). No network, no device. */
+/** JVM proof of the no-FCM MEHWAR polling logic (dedup, watermark, backoff) against the live-verified schema. No network, no device. */
 class MehwarPollerTest {
-    private fun row(id: String, t: Long, kind: String = "status_changed") =
-        MehwarRow(id, "ord-1", kind, "طلبك", "تغيرت الحالة", t)
+    private fun row(id: String, t: Long, title: String = "Order status update") =
+        MehwarRow(id, "company-1", title, "body of about 70-190 chars", null, t)
+
+    @Test fun kind_is_inferred_from_verified_live_titles() {
+        assertEquals("status_update", row("a", 1, "Order status update").kind)
+        assertEquals("deliverable_ready", row("b", 1, "New deliverable added").kind)
+        assertEquals("partial_deliverable", row("c", 1, "Partial result delivered").kind)
+        assertEquals("other", row("d", 1, "Payment reminder").kind)
+    }
 
     @Test fun new_rows_are_returned_once_and_watermark_advances() {
         val p = MehwarPoller(MehwarPollState())

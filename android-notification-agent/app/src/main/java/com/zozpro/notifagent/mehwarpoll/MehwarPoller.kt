@@ -12,15 +12,28 @@ package com.zozpro.notifagent.mehwarpoll
  * is MEHWAR order data, unrelated to the WhatsApp notification agent, which stays offline-only).
  */
 
-/** One row of mehwar_notifications, already parsed. Column names are confirmed against the live schema before the real adapter ships. */
+/**
+ * One row of mehwar_notifications, already parsed. Columns VERIFIED against the live MEHWAR database
+ * (read-only audit, 2026-12-03 03:29 EET): id uuid, company_id uuid, user_id uuid, title text, body text?,
+ * read_at timestamptz?, created_at timestamptz. There is NO request_id, type or channel column, so the
+ * notification kind is inferred from the title. RLS: the signed-in user reads only their own rows.
+ */
 data class MehwarRow(
-    val id: String,
-    val orderId: String?,
-    val kind: String,          // e.g. order_created, status_changed, deliverable_ready
+    val id: String,          // uuid
+    val companyId: String,
     val title: String,
-    val body: String,
+    val body: String?,
+    val readAtMs: Long?,
     val createdAtMs: Long
-)
+) {
+    /** Kind inference from the title (live titles seen: "Order status update", "New deliverable added", "Partial result delivered"). */
+    val kind: String get() = when {
+        title.contains("deliverable", ignoreCase = true) && title.contains("partial", ignoreCase = true) -> "partial_deliverable"
+        title.contains("deliverable", ignoreCase = true) -> "deliverable_ready"
+        title.contains("status", ignoreCase = true) -> "status_update"
+        else -> "other"
+    }
+}
 
 /** Injected read-only source. The real implementation is one PostgREST GET: select * where created_at > watermark, order by created_at. */
 fun interface MehwarSource {
