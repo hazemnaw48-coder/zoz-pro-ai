@@ -352,6 +352,8 @@ async function main() {
       note("retry_path_proven", { job: jobId, first_attempt: failed });
       await jobUpdate(jobId, { result: { ...((await jobGet(jobId)).result || {}), next_retry_at: new Date().toISOString() } }); // skip the 5-min backoff for the fixture
     }
+    const pre = await jobGet(jobId);
+    if (pre.status === "succeeded") { note("execute_skip_terminal", { job: jobId, status: pre.status }); evidence.jobs.push({ job_id: jobId, commit_sha: pre.commit_sha || null, skipped: "already_succeeded" }); continue; }
     const run = await executeJob(jobId, project, screensById);
     note("executed", { job: jobId, ...run });
     if (!run.ok && !run.retried) throw new Error("execute_failed_" + jobId);
