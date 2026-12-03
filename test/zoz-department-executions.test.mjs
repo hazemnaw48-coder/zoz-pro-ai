@@ -125,11 +125,15 @@ const {
   notBeforeQueueFilter, leaseGuardFilter, DEAD_LETTER_PREFIX
 } = M;
 
+// Module-dependent tests skip explicitly when the TS module cannot load
+// (node 20 CI verify job); indexSrc contract tests always run.
+const mtest = mod ? test : test.skip;
+
 if (!mod) {
   test("department specialty suite requires node >= 22.18 (or --experimental-strip-types)", { skip: "node 20 CI job runs contract tests only" }, () => {});
 }
 
-test("registry: 18 specialty agents registered; content_producer keeps create_content_script", () => {
+mtest("registry: 18 specialty agents registered; content_producer keeps create_content_script", () => {
   const keys = Object.keys(DEPARTMENT_SPECIALTIES);
   assert.equal(keys.length, 18);
   assert.ok(!keys.includes("content_producer"));
@@ -158,7 +162,7 @@ test("test bindings match DEPARTMENT_TOOL_BINDINGS in index.ts", () => {
 // One real specialty execution test per department: action -> specialty output
 // -> artifact -> evidence -> audit -> status -> idempotent re-run.
 for (const agentKey of Object.keys(DEPARTMENT_SPECIALTIES)) {
-  test("specialty execution: " + agentKey + " -> " + DEPARTMENT_SPECIALTIES[agentKey].outputType, async () => {
+  mtest("specialty execution: " + agentKey + " -> " + DEPARTMENT_SPECIALTIES[agentKey].outputType, async () => {
     const def = DEPARTMENT_SPECIALTIES[agentKey];
     const kase = DEPARTMENT_CASES[agentKey];
     assert.ok(kase, "synthetic case registered for " + agentKey);
@@ -206,7 +210,7 @@ for (const agentKey of Object.keys(DEPARTMENT_SPECIALTIES)) {
   });
 }
 
-test("approval boundary: owner-approval or external tasks are refused before any write", async () => {
+mtest("approval boundary: owner-approval or external tasks are refused before any write", async () => {
   const def = DEPARTMENT_SPECIALTIES.ceo;
   const fake = makeFakeRest();
   const deps = { rest: fake.rest, clean };
@@ -227,7 +231,7 @@ test("approval boundary: owner-approval or external tasks are refused before any
   assert.equal(fake.audits.size, 0, "no audit rows for refused tasks");
 });
 
-test("grant boundary: unregistered agent, unknown operation and missing tools are refused", async () => {
+mtest("grant boundary: unregistered agent, unknown operation and missing tools are refused", async () => {
   const fake = makeFakeRest();
   const deps = { rest: fake.rest, clean };
   const unregistered = await executeDepartmentSpecialty(deps, {
@@ -249,7 +253,7 @@ test("grant boundary: unregistered agent, unknown operation and missing tools ar
   assert.equal(fake.stats().memoryWrites, 0);
 });
 
-test("data boundary: granted tools that returned nothing verifiable block honestly", async () => {
+mtest("data boundary: granted tools that returned nothing verifiable block honestly", async () => {
   const fake = makeFakeRest();
   const result = await executeDepartmentSpecialty({ rest: fake.rest, clean }, {
     owner: "owner-1", agent: { id: "a", agent_key: "finance_controller" },
@@ -262,7 +266,7 @@ test("data boundary: granted tools that returned nothing verifiable block honest
   assert.equal(fake.stats().memoryWrites, 0);
 });
 
-test("read-back failure marks the run failed with a failed audit row", async () => {
+mtest("read-back failure marks the run failed with a failed audit row", async () => {
   const fake = makeFakeRest({ failReadback: true });
   const result = await executeDepartmentSpecialty({ rest: fake.rest, clean, nowIso: () => FIXED_NOW, randomId: () => "req-fail" }, {
     owner: "owner-1", agent: { id: "a", agent_key: "ceo" },
