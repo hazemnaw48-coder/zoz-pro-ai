@@ -18,7 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
-        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
+        <activity android:name=".NotificationInboxActivity" android:exported="false" />\n        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -40,5 +40,5 @@
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/zoz_flow_accessibility" />
         </service>
-    </application>
+        <service\n            android:name=".WhatsAppNotificationListener"\n            android:label="ZOZ App Control - قراءة إشعارات الرسائل"\n            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"\n            android:exported="true">\n            <intent-filter>\n                <action android:name="android.service.notification.NotificationListenerService" />\n            </intent-filter>\n        </service>\n    </application>
 </manifest>
