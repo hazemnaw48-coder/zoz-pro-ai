@@ -196,8 +196,10 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
     // writer idempotency, same as adapter: request_id = job id
     // job-scoped record first: a post-commit failure (dispatch lost, run cancelled) replays THIS commit
     if (job.commit_sha) {
-      note("writer_idempotent_hit", { job: jobId, commit: job.commit_sha, scope: "job" });
-      const dispatch = await dispatchBuild();
+      // replay the recorded commit; redispatch only if the original dispatch never happened
+      const alreadyDispatched = job.result?.writer?.workflow_dispatch != null || job.result?.redispatch != null;
+      const dispatch = alreadyDispatched ? "skipped_already_dispatched" : await dispatchBuild();
+      note("writer_idempotent_hit", { job: jobId, commit: job.commit_sha, scope: "job", dispatch });
       await jobUpdate(jobId, { status: "running", branch_name: FIXTURE_BRANCH, result: { ...((await jobGet(jobId)).result || {}), lease: lease(workerId + "-idem"), phase: "building", run_misses: 0, idempotent: true, redispatch: dispatch } });
       return { ok: true, idempotent: true, commit: job.commit_sha };
     }
