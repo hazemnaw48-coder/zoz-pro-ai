@@ -309,7 +309,10 @@ async function main() {
   // 2. fixture branch + scaffold (first run only)
   const branchCheck = await gh("/repos/" + SOURCE_REPO + "/git/ref/heads/" + encodeURIComponent(FIXTURE_BRANCH)).catch(() => null);
   if (!branchCheck) {
-    const mainRef = await gh("/repos/" + SOURCE_REPO + "/git/ref/heads/main");
+    // base on products/mehwar: main's workflow copy has a latent manifest-gate bug (slice(0,-12));
+    // the mehwar branch carries the fixed check and is where real product builds run. Read-only base;
+    // the push trigger there is scoped to the products/mehwar branch only, so fixture pushes stay quiet.
+    const mainRef = await gh("/repos/" + SOURCE_REPO + "/git/ref/heads/products/mehwar");
     const mainSha = String(mainRef.object.sha);
     const scaffold = scaffoldFiles();
     const entries = [];
