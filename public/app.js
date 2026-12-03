@@ -1,12 +1,12 @@
 let state = null;
-const CONTROL_TOKEN = localStorage.getItem("zoz_control_token") ?? "";
+// Authentication is a server-issued HttpOnly session cookie (POST /api/session).
+// The owner control token is never stored in this page, localStorage or the URL.
 
 const $ = (selector) => document.querySelector(selector);
 
 async function fetchJson(url, options = {}) {
   const headers = new Headers(options.headers ?? {});
-  if (CONTROL_TOKEN) headers.set("Authorization", `Bearer ${CONTROL_TOKEN}`);
-  const response = await fetch(url, { ...options, headers });
+  const response = await fetch(url, { ...options, headers, credentials: "same-origin" });
   const body = await response.json();
   if (!response.ok) throw new Error(body.message ?? body.error ?? "Request failed");
   return body;
@@ -453,7 +453,7 @@ setInterval(async () => { try { await loadState(); await checkHealth(); } catch 
 
 const tokenInput = document.querySelector("#control-token");
 const saveTokenButton = document.querySelector("#save-control-token");
-if (tokenInput) tokenInput.value = CONTROL_TOKEN;
+if (tokenInput) tokenInput.value = "";
 const createContactButton = document.querySelector("#create-contact");
 if (createContactButton) createContactButton.addEventListener("click", () => createContact().catch((e) => alert(e.message)));
 const createOpportunityButton = document.querySelector("#create-opportunity");
@@ -463,11 +463,26 @@ if (createIntelligenceButton) createIntelligenceButton.addEventListener("click",
 const createTaskButton = document.querySelector("#create-task");
 if (createTaskButton) createTaskButton.addEventListener("click", () => createTask().catch((e) => alert(e.message)));
 
-if (saveTokenButton) saveTokenButton.addEventListener("click", () => {
+if (saveTokenButton) saveTokenButton.addEventListener("click", async () => {
   const value = tokenInput.value.trim();
   if (!value) return;
-  localStorage.setItem("zoz_control_token", value);
-  location.reload();
+  try {
+    const response = await fetch("/api/session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ token: value }),
+    });
+    tokenInput.value = "";
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.message ?? body.error ?? "Sign-in failed");
+    }
+    await loadState();
+    await checkHealth();
+  } catch (error) {
+    alert(error.message);
+  }
 });
 
 const requestPublicationButton = document.querySelector("#request-publication-approval");
