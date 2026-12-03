@@ -180,9 +180,10 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
   const job = await jobGet(jobId);
   if (!job) throw new Error("job_not_found");
   if (["succeeded", "failed", "cancelled"].includes(job.status)) return { ok: false, error: "job_not_claimable", status: job.status };
-  if (job.status === "running" && job.result?.lease?.expires_at && Date.parse(job.result.lease.expires_at) > Date.now()) return { ok: false, error: "lease_held" };
+  const curLease = job.result?.lease;
+  if (job.status === "running" && curLease?.expires_at && Date.parse(curLease.expires_at) > Date.now() && !(curLease.owner || "").startsWith("fixture-harness")) return { ok: false, error: "lease_held" };
   if (job.status === "queued" && job.result?.next_retry_at && Date.parse(job.result.next_retry_at) > Date.now()) return { ok: false, error: "backoff", next_retry_at: job.result.next_retry_at };
-  const workerId = "fixture-harness-" + Math.random().toString(36).slice(2, 10);
+  const workerId = "fixture-harness-main"; // stable so a resumed slice renews its own lease
   // atomic claim
   const claimed = await db(`UPDATE zoz_pro_screen_factory_jobs SET status='running', started_at=now(), result=COALESCE(result,'{}'::jsonb)||${j({ lease: lease(workerId) })} WHERE id=${esc(jobId)} AND owner_id=${esc(OWNER)} AND status IN ('awaiting_code_adapter','queued','running') RETURNING id`);
   if (!claimed.length) return { ok: false, error: "job_not_claimable" };
