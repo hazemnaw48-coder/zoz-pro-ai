@@ -4,7 +4,10 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 // zoz-screen-factory v6 (draft, NOT DEPLOYED — owner order 2026-12-03 "امر التشغيل 2/5").
 // Wires enqueue -> current source-writer adapter (zoz-app-factory-source-write) -> current
 // build/test (native-product-factory.yml) with idempotency, lease/heartbeat, retry/recovery.
-// No schema changes: lease/heartbeat/retry state lives in existing payload/result jsonb columns.
+// No schema changes: lease/heartbeat/retry state lives in existing payload/result jsonb, and
+// job.status stays inside the existing CHECK constraint (queued/awaiting_code_adapter/
+// running/succeeded/failed/awaiting_owner_approval/cancelled); the build-wait sub-state is
+// result.phase = "source_write" | "building".
 // A screen is only marked implemented after the workflow concludes success AND a verifiable
 // artifact is recorded on the job.
 
@@ -15,9 +18,9 @@ const PROJECT="78093396-e284-48e6-a90b-f7397eef1a9e"; // default (MEHWAR) screen
 const WRITER_FUNCTION="zoz-app-factory-source-write";
 const BUILD_WORKFLOW=".github/workflows/native-product-factory.yml";
 const LEASE_MS=10*60*1000;          // a claimed job is owned by one worker for 10 minutes
-const HEARTBEAT_MS=4*60*1000;       // builds take ~4 minutes; tick heartbeats before expiry
-const MAX_RETRIES=2;                // writer/build failures retry at most twice
+const MAX_RETRIES=2;                // pre-commit (writer) failures retry at most twice
 const RETRY_BACKOFF_MS=5*60*1000;   // linear backoff base between retries
+const MAX_RUN_MISSES=20;            // ticks without finding a workflow run before failing
 const clean=(v:unknown,n=300)=>String(v??"").replace(/[\u0000-\u001f]/g,"").trim().slice(0,n);
 
 function leaseState(now:Date,workerId:string){
@@ -41,11 +44,13 @@ async function gh(token:string,path:string,method="GET",body?:unknown){
   if(!r.ok)throw new Error("github_"+r.status+"_"+clean(d.message,180));
   return d;
 }
-async function failJob(admin:any,job:any,code:string,message:string,now:Date){
+// Pre-commit failures retry (new attempt can still succeed); post-commit failures are
+// terminal because the writer's request_id idempotency would replay the same commit.
+async function failJob(admin:any,job:any,code:string,message:string,now:Date,retryable:boolean){
   const retries=Number(job.payload?.retry_count||0);
-  if(retries<MAX_RETRIES){
+  if(retryable&&retries<MAX_RETRIES){
     const next=new Date(now.getTime()+RETRY_BACKOFF_MS*(retries+1)).toISOString();
-    await admin.from("zoz_pro_screen_factory_jobs").update({status:"queued",error_code:code,error_message:clean(message,300),payload:{...(job.payload||{}),retry_count:retries+1},result:{...(job.result||{}),lease:null,next_retry_at:next,last_error:{code,message:clean(message,300),at:now.toISOString()}}}).eq("id",job.id).eq("owner_id",OWNER);
+    await admin.from("zoz_pro_screen_factory_jobs").update({status:"queued",error_code:code,error_message:clean(message,300),payload:{...(job.payload||{}),retry_count:retries+1},result:{...(job.result||{}),lease:null,phase:null,next_retry_at:next,last_error:{code,message:clean(message,300),at:now.toISOString()}}}).eq("id",job.id).eq("owner_id",OWNER);
     return {retried:true,retry_count:retries+1,next_retry_at:next};
   }
   await admin.from("zoz_pro_screen_factory_jobs").update({status:"failed",error_code:code,error_message:clean(message,300),completed_at:now.toISOString(),result:{...(job.result||{}),lease:null,last_error:{code,message:clean(message,300),at:now.toISOString()}}}).eq("id",job.id).eq("owner_id",OWNER);
@@ -123,9 +128,9 @@ Deno.serve(async(req)=>{
   }
 
   if(action==="tick"){
-   // Heartbeat + progress: advance running/building jobs, finalize finished builds.
+   // Heartbeat + progress: advance running jobs, finalize finished builds.
    const limit=Math.min(Math.max(Number(body.limit)||5,1),10);
-   const {data:jobs,error:jobsError}=await admin.from("zoz_pro_screen_factory_jobs").select("*").eq("owner_id",OWNER).eq("project_id",projectId).in("status",["running","building"]).order("created_at",{ascending:true}).limit(limit);
+   const {data:jobs,error:jobsError}=await admin.from("zoz_pro_screen_factory_jobs").select("*").eq("owner_id",OWNER).eq("project_id",projectId).eq("status","running").order("created_at",{ascending:true}).limit(limit);
    if(jobsError)return reply({ok:false,error:"database_read_failed"},500);
    const results=[];
    for(const job of jobs||[])results.push(await advanceJob(admin,job));
@@ -133,13 +138,13 @@ Deno.serve(async(req)=>{
   }
 
   if(action==="recover"){
-   // Recovery: requeue jobs whose lease expired (worker died) and report due retries.
+   // Recovery: requeue running jobs whose lease expired (worker died) and report due retries.
    const now=new Date();
-   const {data:jobs,error:jobsError}=await admin.from("zoz_pro_screen_factory_jobs").select("*").eq("owner_id",OWNER).eq("project_id",projectId).in("status",["running","building","queued"]).order("created_at",{ascending:true}).limit(50);
+   const {data:jobs,error:jobsError}=await admin.from("zoz_pro_screen_factory_jobs").select("*").eq("owner_id",OWNER).eq("project_id",projectId).in("status",["running","queued"]).order("created_at",{ascending:true}).limit(50);
    if(jobsError)return reply({ok:false,error:"database_read_failed"},500);
    const recovered=[],due=[];
    for(const job of jobs||[]){
-    if((job.status==="running"||job.status==="building")&&leaseExpired(job,now)){
+    if(job.status==="running"&&leaseExpired(job,now)){
      const recoveries=Number(job.payload?.recovery_count||0);
      await admin.from("zoz_pro_screen_factory_jobs").update({status:"queued",payload:{...(job.payload||{}),recovery_count:recoveries+1},result:{...(job.result||{}),lease:null,recovered_at:now.toISOString(),recovery_reason:"lease_expired"}}).eq("id",job.id).eq("owner_id",OWNER);
      recovered.push({id:job.id,recovery_count:recoveries+1});
@@ -164,35 +169,38 @@ async function executeJob(admin:any,url:string,auth:string,jobId:string,projectI
  const {data:job,error:jobError}=await admin.from("zoz_pro_screen_factory_jobs").select("*").eq("owner_id",OWNER).eq("id",jobId).maybeSingle();
  if(jobError||!job)return {ok:false,error:"job_not_found"};
  if(job.project_id!==projectId)return {ok:false,error:"job_project_mismatch"};
- if(["succeeded","failed","cancelled"].includes(String(job.status)))return {ok:false,error:"job_not_claimable",status:job.status};
- if(job.status==="running"||job.status==="building"){
-  if(!leaseExpired(job,now))return {ok:false,error:"job_not_claimable",status:job.status,lease:job.result?.lease||null};
- }
+ if(["succeeded","failed","cancelled","awaiting_owner_approval"].includes(String(job.status)))return {ok:false,error:"job_not_claimable",status:job.status};
+ if(job.status==="running"&&!leaseExpired(job,now))return {ok:false,error:"job_not_claimable",status:job.status,lease:job.result?.lease||null};
  if(job.status==="queued"&&job.result?.next_retry_at&&Date.parse(job.result.next_retry_at)>now.getTime())return {ok:false,error:"job_not_claimable",status:"queued",next_retry_at:job.result.next_retry_at};
- const {data:claimed}=await admin.from("zoz_pro_screen_factory_jobs").update({status:"running",started_at:now.toISOString(),error_code:null,error_message:null,result:{...(job.result||{}),lease:leaseState(now,workerId),attempt_started_at:now.toISOString()}}).eq("id",job.id).eq("owner_id",OWNER).in("status",["awaiting_code_adapter","queued","running","building"]).select("id").maybeSingle();
+ const {data:claimed}=await admin.from("zoz_pro_screen_factory_jobs").update({status:"running",started_at:now.toISOString(),error_code:null,error_message:null,result:{...(job.result||{}),lease:leaseState(now,workerId),phase:"source_write",attempt_started_at:now.toISOString()}}).eq("id",job.id).eq("owner_id",OWNER).in("status",["awaiting_code_adapter","queued","running"]).select("id").maybeSingle();
  if(!claimed)return {ok:false,error:"job_not_claimable",status:job.status};
  const {data:screen,error:screenError}=await admin.from("zoz_pro_screen_factory_screens").select("id,screen_key,title_ar,source_file_path,specification,data_contract,acceptance_criteria,implementation_status").eq("owner_id",OWNER).eq("id",job.screen_id).maybeSingle();
- if(screenError||!screen){const f=await failJob(admin,job,"screen_read_failed","screen row unavailable",now);return {ok:false,error:"screen_read_failed",...f};}
+ if(screenError||!screen){const f=await failJob(admin,job,"screen_read_failed","screen row unavailable",now,false);return {ok:false,error:"screen_read_failed",...f};}
  let writerResponse:any=null;
  try{
   const resp=await fetch(url+"/functions/v1/"+WRITER_FUNCTION,{method:"POST",headers:{Authorization:auth,"Content-Type":"application/json"},body:JSON.stringify({project_id:projectId,request_id:job.id,factory_job:true,screen:{screen_key:screen.screen_key,title_ar:screen.title_ar,source_file_path:screen.source_file_path||job.payload?.source_file_path||"",specification:screen.specification||{},data_contract:screen.data_contract||{},acceptance_criteria:screen.acceptance_criteria||{},job_type:job.job_type},}),signal:AbortSignal.timeout(120000)});
   writerResponse=await resp.json().catch(()=>({}));
   if(!resp.ok||writerResponse?.ok!==true)throw new Error("writer_"+resp.status+"_"+clean(writerResponse?.error||"writer_failed",180));
  }catch(e){
-  const f=await failJob(admin,{...job,status:"running"},e instanceof Error&&e.message.startsWith("writer_")?"source_writer_rejected":"source_writer_unreachable",e instanceof Error?e.message:"writer call failed",now);
+  const f=await failJob(admin,{...job,status:"running"},e instanceof Error&&e.message.startsWith("writer_")?"source_writer_rejected":"source_writer_unreachable",e instanceof Error?e.message:"writer call failed",now,true);
   return {ok:false,error:"source_writer_failed",...f};
  }
  const buildingAt=new Date();
- const result={...(job.result||{}),lease:{owner:workerId,acquired_at:now.toISOString(),expires_at:new Date(buildingAt.getTime()+LEASE_MS).toISOString(),heartbeat_at:buildingAt.toISOString()},writer:{request_id:job.id,model:writerResponse.model||null,files:writerResponse.files||[],workflow_dispatch:writerResponse.workflow_dispatch||null,build_record_id:writerResponse.build_record?.id||null},idempotent:writerResponse.idempotent===true};
- await admin.from("zoz_pro_screen_factory_jobs").update({status:"building",branch_name:writerResponse.branch||null,commit_sha:writerResponse.commit||writerResponse.source_commit||null,workflow_run_id:writerResponse.build_record?.workflow_run_id||null,workflow_run_url:writerResponse.build_record?.workflow_run_url||null,result}).eq("id",job.id).eq("owner_id",OWNER);
- return {ok:true,job_id:job.id,status:"building",branch:writerResponse.branch||null,commit_sha:writerResponse.commit||writerResponse.source_commit||null,workflow_dispatch:writerResponse.workflow_dispatch||null,idempotent:writerResponse.idempotent===true};
+ const result={...(job.result||{}),lease:{owner:workerId,acquired_at:now.toISOString(),expires_at:new Date(buildingAt.getTime()+LEASE_MS).toISOString(),heartbeat_at:buildingAt.toISOString()},phase:"building",run_misses:0,writer:{request_id:job.id,model:writerResponse.model||null,files:writerResponse.files||[],workflow_dispatch:writerResponse.workflow_dispatch||null,build_record_id:writerResponse.build_record?.id||null},idempotent:writerResponse.idempotent===true};
+ await admin.from("zoz_pro_screen_factory_jobs").update({status:"running",branch_name:writerResponse.branch||null,commit_sha:writerResponse.commit||writerResponse.source_commit||null,workflow_run_id:writerResponse.build_record?.workflow_run_id||null,workflow_run_url:writerResponse.build_record?.workflow_run_url||null,result}).eq("id",job.id).eq("owner_id",OWNER);
+ return {ok:true,job_id:job.id,status:"running",phase:"building",branch:writerResponse.branch||null,commit_sha:writerResponse.commit||writerResponse.source_commit||null,workflow_dispatch:writerResponse.workflow_dispatch||null,idempotent:writerResponse.idempotent===true};
 }
 
-// Heartbeat a running/building job and, when its workflow run is finished, verify the
+// Heartbeat a running job and, when its build phase's workflow run is finished, verify the
 // artifact and only then mark the screen implemented.
 async function advanceJob(admin:any,job:any){
  const now=new Date();
  if(leaseExpired(job,now))return {id:job.id,status:job.status,note:"lease_expired_needs_recover"};
+ if(job.result?.phase!=="building"){
+  const hb={owner:job.result?.lease?.owner||"unknown",acquired_at:job.result?.lease?.acquired_at||now.toISOString(),expires_at:new Date(now.getTime()+LEASE_MS).toISOString(),heartbeat_at:now.toISOString()};
+  await admin.from("zoz_pro_screen_factory_jobs").update({result:{...(job.result||{}),lease:hb}}).eq("id",job.id).eq("owner_id",OWNER);
+  return {id:job.id,status:job.status,phase:job.result?.phase||null,note:"heartbeat_only"};
+ }
  const token=await githubToken(admin);
  const {data:project,error:projectError}=await admin.from("zoz_pro_android_app_projects").select("repository,branch,metadata").eq("owner_id",OWNER).eq("id",job.project_id).single();
  if(projectError||!project)return {id:job.id,error:"project_read_failed"};
@@ -209,15 +217,20 @@ async function advanceJob(admin:any,job:any){
  }
  const heartbeat={owner:job.result?.lease?.owner||"unknown",acquired_at:job.result?.lease?.acquired_at||now.toISOString(),expires_at:new Date(now.getTime()+LEASE_MS).toISOString(),heartbeat_at:now.toISOString()};
  if(!run){
-  await admin.from("zoz_pro_screen_factory_jobs").update({result:{...(job.result||{}),lease:heartbeat}}).eq("id",job.id).eq("owner_id",OWNER);
-  return {id:job.id,status:job.status,note:"heartbeat_run_not_found_yet"};
+  const misses=Number(job.result?.run_misses||0)+1;
+  if(misses>MAX_RUN_MISSES){
+   const f=await failJob(admin,job,"build_run_missing","no workflow run found for commit "+commit,now,false);
+   return {id:job.id,status:f.failed?"failed":"queued",error:"build_run_missing",...f};
+  }
+  await admin.from("zoz_pro_screen_factory_jobs").update({result:{...(job.result||{}),lease:heartbeat,run_misses:misses}}).eq("id",job.id).eq("owner_id",OWNER);
+  return {id:job.id,status:job.status,note:"heartbeat_run_not_found_yet",run_misses:misses};
  }
  if(run.status!=="completed"){
-  await admin.from("zoz_pro_screen_factory_jobs").update({status:"building",workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,result:{...(job.result||{}),lease:heartbeat,run_status:run.status}}).eq("id",job.id).eq("owner_id",OWNER);
-  return {id:job.id,status:"building",workflow_run_id:run.id,run_status:run.status};
+  await admin.from("zoz_pro_screen_factory_jobs").update({workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,result:{...(job.result||{}),lease:heartbeat,run_status:run.status,run_misses:0}}).eq("id",job.id).eq("owner_id",OWNER);
+  return {id:job.id,status:"running",phase:"building",workflow_run_id:run.id,run_status:run.status};
  }
  if(run.conclusion!=="success"){
-  const f=await failJob(admin,job,"build_"+String(run.conclusion||"failed"),"workflow "+run.id+" concluded "+run.conclusion,now);
+  const f=await failJob(admin,job,"build_"+String(run.conclusion||"failed"),"workflow "+run.id+" concluded "+run.conclusion,now,false);
   await syncBuildRecord(admin,job,run,null,"failed");
   return {id:job.id,status:f.failed?"failed":"queued",workflow_run_id:run.id,conclusion:run.conclusion,...f};
  }
@@ -229,20 +242,20 @@ async function advanceJob(admin:any,job:any){
  const expectedPrefix=(productKey?productKey+"-"+platform+"-":"");
  const artifact=(artifacts?.artifacts||[]).find((a:any)=>!a.expired&&(expectedPrefix?String(a.name).startsWith(expectedPrefix):true))||null;
  if(!artifact){
-  const f=await failJob(admin,job,"artifact_missing","workflow "+run.id+" succeeded but no verifiable artifact found",now);
+  const f=await failJob(admin,job,"artifact_missing","workflow "+run.id+" succeeded but no verifiable artifact found",now,false);
   await syncBuildRecord(admin,job,run,null,"artifact_missing");
   return {id:job.id,status:f.failed?"failed":"queued",workflow_run_id:run.id,conclusion:"success",artifact:"missing",...f};
  }
  const doneAt=new Date().toISOString();
  const verification={artifact_id:String(artifact.id),artifact_name:artifact.name,artifact_size_bytes:artifact.size_in_bytes,artifact_created_at:artifact.created_at,workflow_run_id:String(run.id),workflow_run_url:run.html_url,conclusion:run.conclusion,verified_at:doneAt};
- await admin.from("zoz_pro_screen_factory_jobs").update({status:"succeeded",workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,completed_at:doneAt,result:{...(job.result||{}),lease:null,verification,run_status:"completed"}}).eq("id",job.id).eq("owner_id",OWNER);
+ await admin.from("zoz_pro_screen_factory_jobs").update({status:"succeeded",workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,completed_at:doneAt,result:{...(job.result||{}),lease:null,phase:"done",verification,run_status:"completed"}}).eq("id",job.id).eq("owner_id",OWNER);
  await syncBuildRecord(admin,job,run,artifact,"succeeded");
  await admin.from("zoz_pro_screen_factory_screens").update({implementation_status:"implemented",last_job_id:job.id,updated_at:doneAt}).eq("id",job.screen_id).eq("owner_id",OWNER).eq("project_id",job.project_id);
- return {id:job.id,status:"succeeded",...{workflow_run_id:run.id,artifact_id:artifact.id,artifact_name:artifact.name},screen_marked:"implemented"};
+ return {id:job.id,status:"succeeded",workflow_run_id:run.id,artifact_id:artifact.id,artifact_name:artifact.name,screen_marked:"implemented"};
 }
 
 async function syncBuildRecord(admin:any,job:any,run:any,artifact:any,status:string){
  const buildId=job.result?.writer?.build_record_id;
  if(!buildId)return;
- await admin.from("zoz_pro_android_app_builds").update({workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,build_status:status,artifact_id:artifact?String(artifact.id):null,artifact_name:artifact?artifact.name:null,completed_at:new Date().toISOString()}).eq("id",buildId).eq("owner_id",OWNER).catch(()=>null);
+ try{await admin.from("zoz_pro_android_app_builds").update({workflow_run_id:String(run.id),workflow_run_url:run.html_url||null,build_status:status,artifact_id:artifact?String(artifact.id):null,artifact_name:artifact?artifact.name:null,completed_at:new Date().toISOString()}).eq("id",buildId).eq("owner_id",OWNER);}catch{}
 }

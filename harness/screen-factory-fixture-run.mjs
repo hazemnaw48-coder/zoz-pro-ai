@@ -175,11 +175,11 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
   const job = await jobGet(jobId);
   if (!job) throw new Error("job_not_found");
   if (["succeeded", "failed", "cancelled"].includes(job.status)) return { ok: false, error: "job_not_claimable", status: job.status };
-  if ((job.status === "running" || job.status === "building") && job.result?.lease?.expires_at && Date.parse(job.result.lease.expires_at) > Date.now()) return { ok: false, error: "lease_held" };
+  if (job.status === "running" && job.result?.lease?.expires_at && Date.parse(job.result.lease.expires_at) > Date.now()) return { ok: false, error: "lease_held" };
   if (job.status === "queued" && job.result?.next_retry_at && Date.parse(job.result.next_retry_at) > Date.now()) return { ok: false, error: "backoff", next_retry_at: job.result.next_retry_at };
   const workerId = "fixture-harness-" + Math.random().toString(36).slice(2, 10);
   // atomic claim
-  const claimed = await db(`UPDATE zoz_pro_screen_factory_jobs SET status='running', started_at=now(), result=COALESCE(result,'{}'::jsonb)||${j({ lease: lease(workerId) })} WHERE id=${esc(jobId)} AND owner_id=${esc(OWNER)} AND status IN ('awaiting_code_adapter','queued','running','building') RETURNING id`);
+  const claimed = await db(`UPDATE zoz_pro_screen_factory_jobs SET status='running', started_at=now(), result=COALESCE(result,'{}'::jsonb)||${j({ lease: lease(workerId) })} WHERE id=${esc(jobId)} AND owner_id=${esc(OWNER)} AND status IN ('awaiting_code_adapter','queued','running') RETURNING id`);
   if (!claimed.length) return { ok: false, error: "job_not_claimable" };
   const screen = screensById[job.screen_id];
   try {
@@ -189,7 +189,7 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
     const meta = projRows[0]?.metadata || {};
     if (meta.last_factory_generation_request_id === jobId) {
       note("writer_idempotent_hit", { job: jobId, commit: meta.last_factory_generation_commit });
-      await jobUpdate(jobId, { status: "building", branch_name: FIXTURE_BRANCH, commit_sha: meta.last_factory_generation_commit });
+      await jobUpdate(jobId, { status: "running", branch_name: FIXTURE_BRANCH, commit_sha: meta.last_factory_generation_commit, result: { ...((await jobGet(jobId)).result || {}), lease: lease(workerId + "-idem"), phase: "building", run_misses: 0, idempotent: true } });
       return { ok: true, idempotent: true, commit: meta.last_factory_generation_commit };
     }
     const code = await generateScreenSource(project, screen);
@@ -197,7 +197,7 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
     const dispatch = await dispatchBuild();
     await db(`UPDATE zoz_pro_android_app_projects SET metadata=metadata||${j({ last_factory_generation_request_id: jobId, last_factory_generation_commit: sha, last_factory_generation_model: code.model, last_factory_generation_at: new Date().toISOString() })}, updated_at=now() WHERE id=${esc(project.id)}`);
     const build = await db(`INSERT INTO zoz_pro_android_app_builds (owner_id,project_id,version_name,branch,commit_sha,build_status,artifact_name,metadata) VALUES (${esc(OWNER)},${esc(project.id)},'0.0.0-fixture',${esc(FIXTURE_BRANCH)},${esc(sha)},'queued',${esc(FIXTURE_KEY + "-android_web")},${j({ factory_code_generation: true, model: code.model, workflow: WORKFLOW, factory_job_id: jobId, screen_key: screen.screen_key, fixture: true })}) RETURNING id`);
-    await jobUpdate(jobId, { status: "building", branch_name: FIXTURE_BRANCH, commit_sha: sha, result: { ...(job.result || {}), lease: lease(workerId), writer: { request_id: jobId, model: code.model, files: code.files.map(f => f.path), workflow_dispatch: dispatch, build_record_id: build[0].id } } });
+    await jobUpdate(jobId, { status: "running", branch_name: FIXTURE_BRANCH, commit_sha: sha, result: { ...(job.result || {}), lease: lease(workerId), phase: "building", run_misses: 0, writer: { request_id: jobId, model: code.model, files: code.files.map(f => f.path), workflow_dispatch: dispatch, build_record_id: build[0].id } } });
     return { ok: true, commit: sha, dispatch };
   } catch (e) {
     const fresh = await jobGet(jobId);
@@ -214,7 +214,8 @@ async function executeJob(jobId, project, screensById, { failFirst = false } = {
 
 async function tickJob(jobId, project) {
   const job = await jobGet(jobId);
-  if (!job || job.status !== "building") return { id: jobId, status: job?.status };
+  if (!job || job.status !== "running") return { id: jobId, status: job?.status };
+  if (job.result?.phase !== "building") { await jobUpdate(jobId, { result: { ...(job.result || {}), lease: lease(job.result?.lease?.owner || "fixture-harness") } }); return { id: jobId, status: "running", note: "heartbeat_only" }; }
   let run = null;
   if (job.workflow_run_id) { run = await gh("/repos/" + SOURCE_REPO + "/actions/runs/" + job.workflow_run_id).catch(() => null); }
   if (!run && job.commit_sha) {
@@ -224,7 +225,7 @@ async function tickJob(jobId, project) {
   if (!run) { await jobUpdate(jobId, { result: { ...(job.result || {}), lease: lease(job.result?.lease?.owner || "fixture-harness") } }); return { id: jobId, note: "heartbeat_run_not_found_yet" }; }
   if (run.status !== "completed") {
     await jobUpdate(jobId, { workflow_run_id: String(run.id), workflow_run_url: run.html_url, result: { ...(job.result || {}), lease: lease(job.result?.lease?.owner || "fixture-harness"), run_status: run.status } });
-    return { id: jobId, status: "building", workflow_run_id: run.id, run_status: run.status };
+    return { id: jobId, status: "running", phase: "building", workflow_run_id: run.id, run_status: run.status };
   }
   if (run.conclusion !== "success") {
     await jobUpdate(jobId, { status: "failed", error_code: "build_" + run.conclusion, error_message: "workflow " + run.id + " concluded " + run.conclusion, workflow_run_id: String(run.id), workflow_run_url: run.html_url });
@@ -244,11 +245,11 @@ async function tickJob(jobId, project) {
 }
 
 async function recoverJobs(project) {
-  const rows = await db(`SELECT id,status,payload,result FROM zoz_pro_screen_factory_jobs WHERE owner_id=${esc(OWNER)} AND project_id=${esc(project.id)} AND status IN ('running','building','queued')`);
+  const rows = await db(`SELECT id,status,payload,result FROM zoz_pro_screen_factory_jobs WHERE owner_id=${esc(OWNER)} AND project_id=${esc(project.id)} AND status IN ('running','queued')`);
   const recovered = [];
   for (const job of rows) {
     const exp = job.result?.lease?.expires_at;
-    if ((job.status === "running" || job.status === "building") && (!exp || Date.parse(exp) < Date.now())) {
+    if (job.status === "running" && (!exp || Date.parse(exp) < Date.now())) {
       const count = Number(job.payload?.recovery_count || 0);
       await jobUpdate(job.id, { status: "queued", payload: { ...(job.payload || {}), recovery_count: count + 1 }, result: { ...(job.result || {}), lease: null, recovered_at: new Date().toISOString(), recovery_reason: "lease_expired" } });
       recovered.push({ id: job.id, recovery_count: count + 1 });
@@ -293,7 +294,7 @@ async function main() {
   for (const s of SCREEN_DEFS) {
     const found = await db(`SELECT id FROM zoz_pro_screen_factory_screens WHERE owner_id=${esc(OWNER)} AND project_id=${esc(project.id)} AND screen_key=${esc(s.screen_key)} LIMIT 1`);
     if (found.length) { screensById[found[0].id] = s; s.id = found[0].id; continue; }
-    const rows = await db(`INSERT INTO zoz_pro_screen_factory_screens (owner_id,project_id,screen_key,title_ar,source_provider,route_path,specification,acceptance_criteria,implementation_status,source_file_path,version_number,notes) VALUES (${esc(OWNER)},${esc(project.id)},${esc(s.screen_key)},${esc(s.title_ar)},'fixture','/fixture/${s.screen_key}',${j(s.specification)},${j(s.acceptance_criteria)},'specified',${esc(FIXTURE_FOLDER + "/src/App.tsx")},1,'synthetic fixture screen - owner order 2/5 test') RETURNING id`);
+    const rows = await db(`INSERT INTO zoz_pro_screen_factory_screens (owner_id,project_id,screen_key,title_ar,source_provider,route_path,specification,acceptance_criteria,implementation_status,source_file_path,version_number,notes) VALUES (${esc(OWNER)},${esc(project.id)},${esc(s.screen_key)},${esc(s.title_ar)},'manual','/fixture/${s.screen_key}',${j(s.specification)},${j(s.acceptance_criteria)},'specified',${esc(FIXTURE_FOLDER + "/src/App.tsx")},1,'synthetic fixture screen - owner order 2/5 test') RETURNING id`);
     screensById[rows[0].id] = s; s.id = rows[0].id;
   }
   note("fixture_screens_ready", { screens: SCREEN_DEFS.map(s => ({ id: s.id, key: s.screen_key })) });

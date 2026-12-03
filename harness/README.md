@@ -29,7 +29,8 @@ Baseline is the deployed v5 source (extracted from the live bundle), extended:
   current source-writer adapter with `request_id = job id` (writer-side idempotency), then
   moves the job to `building` with `branch_name`, `commit_sha` and the build record id.
 - New `tick`: heartbeats leased jobs (extends `expires_at`), resolves the workflow run from
-  `commit_sha` when `workflow_run_id` is not known yet, and on completion finalizes:
+  `commit_sha` when `workflow_run_id` is not known yet (fails terminally after 20 misses),
+  and on completion finalizes:
   - `conclusion != success` -> `failJob` (retry with linear backoff up to `MAX_RETRIES`,
     then terminal `failed`);
   - `conclusion == success` -> verify a non-expired artifact named
@@ -37,11 +38,15 @@ Baseline is the deployed v5 source (extracted from the live bundle), extended:
     `{artifact_id, artifact_name, size, workflow_run_id, workflow_run_url, verified_at}` in
     `job.result.verification`, sync the `zoz_pro_android_app_builds` row, and **only then**
     set the screen's `implementation_status='implemented'`.
-- New `recover`: requeues `running`/`building` jobs whose lease expired
+- New `recover`: requeues `running` jobs whose lease expired
   (`payload.recovery_count` incremented) and lists `queued` jobs whose backoff elapsed.
 - Lease/heartbeat/retry state lives in the existing `payload`/`result` jsonb columns — no
-  schema change. Retry budget: 2 retries, 5-minute linear backoff base. Lease: 10 minutes,
-  heartbeated every tick (builds take ~4 minutes).
+  schema change. `job.status` stays inside the live CHECK constraint
+  (queued/awaiting_code_adapter/running/succeeded/failed/awaiting_owner_approval/cancelled);
+  the build-wait sub-state is `result.phase = "source_write" | "building"`. Retry budget: 2
+  retries (pre-commit writer failures only; post-commit failures are terminal because the
+  writer's request_id idempotency would replay the same commit), 5-minute linear backoff
+  base. Lease: 10 minutes, heartbeated every tick (builds take ~4 minutes).
 
 ### `supabase/functions/zoz-app-factory-source-write/index.ts` (v5 draft)
 
