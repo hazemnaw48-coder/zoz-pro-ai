@@ -12,8 +12,8 @@ android {
         applicationId = "com.zozpro.notifagent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-v3-auto"
+        versionCode = 4
+        versionName = "0.3.1-v3-auto-redact"
     }
     buildFeatures { compose = true }
     compileOptions {
