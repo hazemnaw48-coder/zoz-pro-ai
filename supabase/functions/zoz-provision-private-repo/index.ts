@@ -1,4 +1,15 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
 const cors={"Access-Control-Allow-Origin":"*","Access-Control-Allow-Headers":"authorization, apikey, content-type, x-zoz-autopilot-token","Access-Control-Allow-Methods":"POST, OPTIONS"};
 const reply=(b:unknown,s=200)=>new Response(JSON.stringify(b),{status:s,headers:{...cors,"Content-Type":"application/json","Cache-Control":"no-store"}});
 const OWNER="3361f235-cf85-4678-b7ab-87068f06c207";
@@ -23,6 +34,7 @@ Deno.serve(async(req)=>{
   authorized=!error&&data===true;
  }
  if(!authorized)return reply({ok:false,error:"owner_or_internal_factory_auth_required"},401);
+ {const stop=await autonomyStopReason(admin,OWNER);if(stop)return reply({ok:false,error:stop,paused:stop==="autonomy_paused"},stop==="autonomy_paused"?423:503);}
  const {data:secret,error:secretError}=await admin.rpc("zoz_get_external_tool_secret",{p_owner_id:OWNER,p_tool_key:"github"});
  if(secretError||!secret)return reply({ok:false,error:"github_credential_missing"},503);
  const ghHeaders={Authorization:"Bearer "+secret,Accept:"application/vnd.github+json","X-GitHub-Api-Version":"2022-11-28"};

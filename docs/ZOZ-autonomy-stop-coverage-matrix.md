@@ -140,3 +140,15 @@ Total newly guarded action names in this PR: 52 (plus the scheduled paths and th
 | zoz-whatsapp-control | has its own emergency_stop / is_enabled; not re-verified |
 | Supabase cron jobs and the Cloud Run/Vercel workers | the scheduler cannot be stopped from function code. Owner action in the Supabase dashboard |
 | Anything on the phone itself (the Android app) | the app keeps its own local state; a 423 from poll_jobs stops new server jobs, but locally queued behavior is NOT TESTED |
+
+## Factory / provisioning / managed-app-control guards (this branch, test/zoz-autonomy-stop-factory.test.mjs, fake supabase-js, 54 tests)
+| Function | While paused (423, zero work) | Stays open |
+|---|---|---|
+| zoz-screen-factory | enqueue, execute, recover, tick | list |
+| zoz-managed-app-control | approve, create_worker_token, enqueue, register_app, run_fieldops_worker, set_autonomy, worker_claim (token read only) | list, list_apps, worker_complete |
+| zoz-app-factory-source-write | all | none |
+| zoz-app-factory-intake | all | none |
+| zoz-app-factory-provision | all | none |
+| zoz-factory-build | all | none |
+| zoz-provision-private-repo | all (owner session or autopilot token) | none |
+Controls unreadable -> 503, zero work. Still unguarded: Canva adapter/connect, TikTok Ads (pending separate approval), WhatsApp control, cron/Workers, Android.

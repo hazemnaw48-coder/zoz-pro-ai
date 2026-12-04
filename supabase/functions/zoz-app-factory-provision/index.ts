@@ -1,4 +1,15 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
 const OWNER_EMAIL = "hazemnaw48@gmail.com";
 const SOURCE_REPO = "hazemnaw48-coder/zoz-content-production-studio-source";
 const FACTORY_WORKFLOW = ".github/workflows/native-product-factory.yml";
@@ -123,6 +134,7 @@ Deno.serve(async (req: Request) => {
     const { data: authData, error: authError } = await userClient.auth.getUser(bearer);
     const user = authData?.user;
     if (authError || !user || user.id !== "3361f235-cf85-4678-b7ab-87068f06c207" || (user.email || "").toLowerCase() !== OWNER_EMAIL || !user.email_confirmed_at) return reply({ ok: false, error: "owner_only" }, 403);
+    { const stopClient = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } }); const stop = await autonomyStopReason(stopClient, user.id); if(stop)return reply({ok:false,error:stop,paused:stop==="autonomy_paused"},stop==="autonomy_paused"?423:503); }
     const body = await req.json().catch(() => ({}));
     const projectId = clean(body.project_id, 80);
     if (!/^[0-9a-f-]{36}$/i.test(projectId)) return reply({ ok: false, error: "valid_project_id_required" }, 400);
