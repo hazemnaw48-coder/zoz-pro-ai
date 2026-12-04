@@ -26,7 +26,10 @@ data class AgentConfig(
     /** Business-only auto reply (owner directive 2026-12-03 03:51): OFF by default, its own scope and allowlist.
      *  Ordinary WhatsApp has no auto path at all; these fields can never enable it. */
     val businessAutoEnabled: Boolean = false,
-    val businessAutoAllowlist: Set<String> = emptySet()
+    val businessAutoAllowlist: Set<String> = emptySet(),
+    /** Phase A1: metadata upload is OFF until the owner acknowledges. While OFF no payload is built at all. */
+    val uploadScope: UploadScope = UploadScope.OFF,
+    val uploadAckMs: Long = 0L
 )
 
 data class RawLine(val sender: String?, val text: String, val timeMs: Long)

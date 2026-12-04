@@ -137,7 +137,9 @@ class SettingsStore(private val file: File) {
             templates = (kv["tpl"] ?: "").split('\u001F').mapNotNull { x -> val i = x.indexOf('\u001E'); if (i > 0) Codec.unesc(x.substring(0, i)) to Codec.unesc(x.substring(i + 1)) else null }.toMap(),
             replyWhitelist = (kv["replyList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet(),
             businessAutoEnabled = kv["bizAuto"] == "1",
-            businessAutoAllowlist = (kv["bizAutoList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet()
+            businessAutoAllowlist = (kv["bizAutoList"] ?: "").split('\u001F').map { Codec.unesc(it) }.filter { it.isNotBlank() }.toSet(),
+            uploadScope = kv["uploadScope"]?.let { v -> UploadScope.values().firstOrNull { it.name == v } } ?: UploadScope.OFF,
+            uploadAckMs = kv["uploadAck"]?.toLongOrNull() ?: 0L
         )
     }
 
@@ -152,7 +154,9 @@ class SettingsStore(private val file: File) {
             "replyList=" + c.replyWhitelist.joinToString("\u001F") { Codec.esc(it) },
             "bizAuto=" + if (c.businessAutoEnabled) "1" else "0",
             "bizAutoList=" + c.businessAutoAllowlist.joinToString("\u001F") { Codec.esc(it) },
-            "tpl=" + c.templates.entries.joinToString("\u001F") { Codec.esc(it.key) + "\u001E" + Codec.esc(it.value) }
+            "tpl=" + c.templates.entries.joinToString("\u001F") { Codec.esc(it.key) + "\u001E" + Codec.esc(it.value) },
+            "uploadScope=" + c.uploadScope.name,
+            "uploadAck=" + c.uploadAckMs
         ).joinToString("\n")
         file.writeText(text, Charsets.UTF_8)
     }

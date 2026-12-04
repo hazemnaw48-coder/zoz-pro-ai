@@ -100,7 +100,7 @@ class MainActivity : ComponentActivity() {
 
         Column(Modifier.fillMaxSize().padding(top = 24.dp)) {
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-                listOf("الرئيسية", "السجل", "التحليلات", "الإعدادات", "النظام").forEachIndexed { i, t ->
+                listOf("الرئيسية", "السجل", "التحليلات", "الإعدادات", "النظام", "الخصوصية").forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = { tab = i; refresh() }, text = { Text(t) })
                 }
             }
@@ -128,6 +128,8 @@ class MainActivity : ComponentActivity() {
                 })
                 3 -> SettingsScreen(cfg, onChange = { rt.settings.save(it); refresh() },
                     onWipe = { rt.log.clear(); rt.attempts.clear(); open = null; refresh() })
+                4 -> SystemScreen(cfg, access, rt, version(), onAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
+                5 -> ConsentScreen(rt, onChanged = { refresh() })
                 else -> SystemScreen(cfg, access, rt, version(), onAccess = { startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) })
             }
         }
