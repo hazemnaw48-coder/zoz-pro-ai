@@ -1,5 +1,16 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
+
 const cors = {
   "Access-Control-Allow-Origin": "https://hazemnaw48-coder.github.io",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -30,6 +41,7 @@ Deno.serve(async (req: Request) => {
     return reply({ ok: false, error: "Only the confirmed ZOZ owner can register app projects" }, 403);
   }
 
+  { const stopClient = createClient(url, service, { auth: { persistSession: false, autoRefreshToken: false } }); const stop = await autonomyStopReason(stopClient, user.id); if(stop)return reply({ok:false,error:stop,paused:stop==="autonomy_paused"},stop==="autonomy_paused"?423:503); }
   let body: Record<string, unknown>;
   try { body = await req.json(); } catch { return reply({ ok: false, error: "Invalid JSON body" }, 400); }
 

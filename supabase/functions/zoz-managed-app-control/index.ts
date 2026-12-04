@@ -1,5 +1,16 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
+
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -38,6 +49,11 @@ Deno.serve(async (req) => {
     const userClient = createClient(url, anon, { global: { headers: { Authorization: authHeader } }, auth: { persistSession: false } });
     const { data: authData } = bearer ? await userClient.auth.getUser() : { data: { user: null } };
     const user = authData?.user ?? null;
+    const PAUSE_OPEN = ["list", "list_apps", "worker_complete", "worker_claim"];
+    if (user && !PAUSE_OPEN.includes(action)) {
+      const stop = await autonomyStopReason(admin, user.id);
+      if (stop) return json({ ok: false, error: stop, paused: stop === "autonomy_paused" }, stop === "autonomy_paused" ? 423 : 503);
+    }
 
     const audit = async (owner_id: string, app_id: string | null, event_type: string, details: unknown, command_id: string | null = null, actor_type = "owner") => {
       await admin.from("zoz_pro_managed_app_audit").insert({
@@ -61,6 +77,10 @@ Deno.serve(async (req) => {
         .eq("token_hash", tokenHash).is("revoked_at", null).maybeSingle();
       if (!tokenRow || (tokenRow.expires_at && new Date(tokenRow.expires_at).getTime() <= Date.now())) {
         return json({ error: "invalid_worker_token" }, 401);
+      }
+      if (action === "worker_claim") {
+        const stop = await autonomyStopReason(admin, tokenRow.owner_id);
+        if (stop) return json({ ok: false, error: stop, paused: stop === "autonomy_paused" }, stop === "autonomy_paused" ? 423 : 503);
       }
       await admin.from("zoz_pro_managed_app_worker_tokens").update({ last_used_at: new Date().toISOString() }).eq("id", tokenRow.id);
 

@@ -1,6 +1,17 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
 
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
+
 // zoz-screen-factory v6 (draft, NOT DEPLOYED — owner order 2026-12-03 "امر التشغيل 2/5").
 // Wires enqueue -> current source-writer adapter (zoz-app-factory-source-write) -> current
 // build/test (native-product-factory.yml) with idempotency, lease/heartbeat, retry/recovery.
@@ -71,6 +82,7 @@ Deno.serve(async(req)=>{
   if(user.id!==OWNER)return reply({ok:false,error:"owner_only"},403);
   const admin=createClient(url,service,{auth:{persistSession:false}});
   const body=await req.json(), action=String(body.action||"list");
+  if(action!=="list"){const stop=await autonomyStopReason(admin,OWNER);if(stop)return reply({ok:false,error:stop,paused:stop==="autonomy_paused"},stop==="autonomy_paused"?423:503);}
   const projectId=/^[0-9a-f-]{36}$/i.test(String(body.project_id||""))?String(body.project_id):PROJECT;
 
   if(action==="list"){

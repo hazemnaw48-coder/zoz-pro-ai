@@ -1,5 +1,16 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
+// Owner pause (row zoz_pro_agent_memory/company_autonomy_controls). Fail closed when unreadable.
+async function autonomyStopReason(client:any,ownerId:string):Promise<string|null>{
+  try{
+    const {data,error}=await client.from("zoz_pro_agent_memory").select("content").eq("owner_id",ownerId).eq("memory_key","company_autonomy_controls").order("updated_at",{ascending:false}).limit(1);
+    if(error)return "autonomy_controls_unreadable";
+    const c=Array.isArray(data)&&data[0]?data[0].content:null;
+    return c&&typeof c==="object"&&c.paused===true?"autonomy_paused":null;
+  }catch{return "autonomy_controls_unreadable";}
+}
+
+
 // zoz-app-factory-source-write v5 (draft, NOT DEPLOYED — owner order 2026-12-03 "امر التشغيل 2/5").
 // Adds a screen-job mode so zoz-screen-factory can drive per-screen source writes through
 // this current adapter instead of a new factory. The legacy whole-product mode is unchanged.
@@ -80,6 +91,7 @@ Deno.serve(async(req:Request)=>{
   const body=await req.json().catch(()=>({})),projectId=clean(body.project_id,80),requestId=clean(body.request_id,120)||crypto.randomUUID();
   if(!/^[0-9a-f-]{36}$/i.test(projectId))return reply({ok:false,error:"valid_project_id_required"},400);
   const admin=createClient(url,service,{auth:{persistSession:false,autoRefreshToken:false}});
+ {const stop=await autonomyStopReason(admin,user.id);if(stop)return reply({ok:false,error:stop,paused:stop==="autonomy_paused"},stop==="autonomy_paused"?423:503);}
   const {data:p,error:pe}=await admin.from("zoz_pro_android_app_projects").select("id,project_key,display_name,purpose,package_name,repository,branch,current_version,metadata").eq("id",projectId).eq("owner_id",user.id).maybeSingle();
   if(pe||!p)return reply({ok:false,error:"project_not_found_or_not_owned"},404);
   const meta=p.metadata&&typeof p.metadata==="object"?p.metadata:{};
