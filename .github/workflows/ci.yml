@@ -7,7 +7,7 @@ on:
 jobs:
 
   android-flow-bridge:
-    name: Build and test Android Flow Bridge
+    name: Test Android Flow Bridge (no APK)
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
@@ -30,22 +30,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
-      - name: Run Android unit tests, lint, and assemble
+      - name: Run Android unit tests and lint (no APK is assembled or uploaded)
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify APK and checksum
-        run: |
-          set -euo pipefail
-          test -s android/app/build/outputs/apk/debug/app-debug.apk
-          sha256sum android/app/build/outputs/apk/debug/app-debug.apk | tee android/app/build/outputs/apk/debug/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: zoz-bridge-0.9.5-apk
-          path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/debug/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 14
+        run: gradle :app:testDebugUnitTest :app:lintDebug --no-daemon --stacktrace
 
   verify:
     runs-on: ubuntu-latest
