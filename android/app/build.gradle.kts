@@ -37,8 +37,8 @@ android {
         applicationId = "com.zozpro.flowbridge.auto2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 61
-        versionName = "1.2.1-side"
+        versionCode = 62
+        versionName = "1.2.2-safe"
     }
     signingConfigs {
         create("testRelease") {
@@ -58,7 +58,7 @@ android {
         release {
             isMinifyEnabled = false
             applicationIdSuffix = ".sbstest"
-            // The owner names this release 1.2.1-side exactly; the debug variant keeps its -sbs suffix.
+            // Safe side release 1.2.2; the debug variant keeps its -sbs suffix.
             // No signing key is created without the owner's explicit approval: until a dedicated
             // test keystore is provided through build properties, the release build type is signed
             // with the build key so it can still be installed for a single device test.
