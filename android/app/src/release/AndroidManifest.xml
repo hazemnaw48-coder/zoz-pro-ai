@@ -1,29 +1,15 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!--
-      Side build. It exists to enroll one device and forward notification metadata, and it asks for
-      nothing beyond that. Everything removed here is removed at manifest-merge time, so the source
-      manifest (and the guard tests that read it) stay untouched.
-
-      Removed:
-        MANAGE_EXTERNAL_STORAGE  - only the Flow automation file intake needs it. It is also the
-                                   declaration behind Play Protect's "may request access to sensitive
-                                   data" install block on this package.
-        POST_NOTIFICATIONS       - this build posts no notification of its own.
-        RECEIVE_BOOT_COMPLETED   - work is re-scheduled on every launch (MainActivity.onCreate), so a
-                                   boot receiver buys nothing here.
-      Also removed: the accessibility service, which is the automation engine and has no role in the
-      enrollment path.
-
-      Kept on purpose: WAKE_LOCK and FOREGROUND_SERVICE. Both are normal permissions that
-      androidx.work declares for itself, and onCreate schedules a heartbeat worker on every launch;
-      WorkManager takes a partial wakelock when it runs one, so removing WAKE_LOCK would make the
-      app fail at startup rather than make it narrower in any way Play Protect cares about.
+      Safe side-by-side release variant. This build intentionally excludes both
+      Accessibility and Notification Listener services. It therefore cannot run
+      Flow automation or receive WhatsApp notification events. Those capabilities
+      require a separately reviewed distribution path through Google Play.
     -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:node="remove" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" tools:node="remove" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" tools:node="remove" />
-
     <application android:label="ZOZ App Control 2" tools:replace="android:label">
         <service android:name=".FlowAutomationService" tools:node="remove" />
+        <service android:name=".notif.NotificationViewerService" tools:node="remove" />
     </application>
 </manifest>
