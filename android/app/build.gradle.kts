@@ -37,8 +37,8 @@ android {
         applicationId = "com.zozpro.flowbridge.auto2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "1.2.0-side"
+        versionCode = 61
+        versionName = "1.2.1-side"
     }
     signingConfigs {
         create("testRelease") {
