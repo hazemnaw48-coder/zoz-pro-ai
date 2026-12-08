@@ -13,15 +13,20 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
-fun testProp(name: String): String {
-    val raw = (project.findProperty(name) as String?)
+fun rawProp(name: String): String =
+    (project.findProperty(name) as String?)
         ?: localProps.getProperty(name)
         ?: System.getenv(name.uppercase().replace('.', '_'))
         ?: ""
+
+// Passwords and aliases are filtered to a safe alphabet. A file path is not: filtering it would
+// strip the separators and leave a path that does not exist.
+fun testProp(name: String): String {
+    val raw = rawProp(name)
     return raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 }
 
-val testStoreFile = testProp("zozTestStoreFile")
+val testStoreFile = rawProp("zozTestStoreFile")
 val testStorePassword = testProp("zozTestStorePassword")
 val testKeyAlias = testProp("zozTestKeyAlias")
 
