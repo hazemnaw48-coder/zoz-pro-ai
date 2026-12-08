@@ -113,3 +113,45 @@ CREATE TABLE IF NOT EXISTS zoz_pro_video_intake_assets (
   status TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+
+-- ---------------------------------------------------------------------------
+-- Notification plane (event-driven ingest). Separate credential plane from the
+-- device control plane: a notification credential can never call a device action
+-- and a device token can never post a notification event.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS zoz_pro_notif_devices (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL UNIQUE,
+  credential_hash TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL,
+  last_seen_at TEXT,
+  revoked_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS zoz_pro_notif_enroll_codes (
+  id TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Metadata only. There is no column that could hold message text, a sender, a
+-- number, a preview or an attachment: the schema itself cannot store content.
+CREATE TABLE IF NOT EXISTS zoz_pro_notif_events (
+  id TEXT PRIMARY KEY,
+  device_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  event TEXT NOT NULL,
+  package TEXT NOT NULL,
+  posted_at TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  UNIQUE (device_id, key)
+);
+CREATE INDEX IF NOT EXISTS idx_notif_events_device ON zoz_pro_notif_events(device_id, received_at);
+
+CREATE TABLE IF NOT EXISTS zoz_pro_engine_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);

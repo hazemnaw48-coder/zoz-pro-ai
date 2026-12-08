@@ -261,13 +261,22 @@ export function createAdapter({ db, now = () => new Date().toISOString(), uuid =
     }
     await patchDevice(d.device_id, { last_seen_at: t, last_heartbeat_at: t, updated_at: t });
 
-    const job = await first(
-      "SELECT id, capability_id, payload, attempts, max_attempts FROM zoz_pro_device_jobs WHERE device_id = ? AND owner_id = ? AND status = 'queued' AND scheduled_at <= ? ORDER BY priority ASC, created_at ASC LIMIT 1",
-      d.device_id, d.owner_id, t,
-    );
-    if (!job) return ok({ job: null, server_time: t });
-    if (!CAPABILITIES.has(job.capability_id) || !d.device.capabilities.includes(job.capability_id)) {
-      return ok({ job: null, blocked: "capability_not_granted", server_time: t });
+    // Only jobs this device may actually run: a queued job for a capability the device was
+    // not granted must not sit at the head of the queue and starve everything behind it.
+    const granted = d.device.capabilities.filter((c) => CAPABILITIES.has(c));
+    const marks = granted.map(() => "?").join(",");
+    const job = granted.length
+      ? await first(
+        `SELECT id, capability_id, payload, attempts, max_attempts FROM zoz_pro_device_jobs WHERE device_id = ? AND owner_id = ? AND status = 'queued' AND scheduled_at <= ? AND capability_id IN (${marks}) ORDER BY priority ASC, created_at ASC LIMIT 1`,
+        d.device_id, d.owner_id, t, ...granted,
+      )
+      : null;
+    if (!job) {
+      const head = await first(
+        "SELECT capability_id FROM zoz_pro_device_jobs WHERE device_id = ? AND owner_id = ? AND status = 'queued' AND scheduled_at <= ? ORDER BY priority ASC, created_at ASC LIMIT 1",
+        d.device_id, d.owner_id, t,
+      );
+      return ok({ job: null, ...(head ? { blocked: "capability_not_granted" } : {}), server_time: t });
     }
     const payload = JSON.parse(job.payload || "{}");
     if (job.capability_id === "device.ui_control") {
@@ -309,7 +318,12 @@ export function createAdapter({ db, now = () => new Date().toISOString(), uuid =
     const needsOwnerApproval = outcome === "failed" && clean(body.error_code, 80) === "owner_approval_required";
     const retry = outcome === "failed" && !needsOwnerApproval && Number(job.attempts) < Number(job.max_attempts || 3);
     const status = needsOwnerApproval ? "awaiting_owner_approval" : retry ? "queued" : outcome;
-    const result = body.result && typeof body.result === "object" ? JSON.stringify(body.result).slice(0, MAX_JOB_PAYLOAD) : "{}";
+    let result = "{}";
+    if (body.result && typeof body.result === "object") {
+      const encoded = JSON.stringify(body.result);
+      // Never slice encoded JSON: a half-written object is unreadable to every reader.
+      result = encoded.length <= MAX_JOB_PAYLOAD ? encoded : JSON.stringify({ truncated: true, bytes: encoded.length });
+    }
     await run(
       "UPDATE zoz_pro_device_jobs SET status = ?, result = ?, error_code = ?, error_message = ?, approval_required = ?, approval_status = ?, lease_expires_at = NULL, completed_at = ?, updated_at = ? WHERE id = ? AND status = 'running'",
       status, result, clean(body.error_code, 80) || null, clean(body.error_message, 500) || null,
