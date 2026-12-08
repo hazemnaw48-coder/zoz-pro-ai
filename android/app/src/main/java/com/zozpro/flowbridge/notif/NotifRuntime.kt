@@ -23,6 +23,18 @@ class AndroidNotifSettings(private val prefs: SharedPreferences) : NotifSettings
         get() = prefs.getInt("retention_h", 24)
         set(v) { prefs.edit().putInt("retention_h", v.coerceIn(1, Engine.MAX_RETENTION_HOURS)).apply() }
 
+    override var forwardEnabled: Boolean
+        get() = prefs.getBoolean("fwd_on", false)
+        set(v) { prefs.edit().putBoolean("fwd_on", v).apply() }
+
+    override var forwardTextMode: Boolean
+        get() = prefs.getBoolean("fwd_text", false)
+        set(v) { prefs.edit().putBoolean("fwd_text", v).apply() }
+
+    override var forwardKillSwitch: Boolean
+        get() = prefs.getBoolean("fwd_kill", false)
+        set(v) { prefs.edit().putBoolean("fwd_kill", v).apply() }
+
     override fun isSelected(pkg: String): Boolean = prefs.getBoolean("sel_$pkg", false)
 
     override fun setSelected(pkg: String, selected: Boolean) {
@@ -77,10 +89,19 @@ object NotifRuntime {
         engineRef ?: run {
             val app = ctx.applicationContext
             val codec = AesGcmCodec { NotifKey.get() }
+            val st = settings(app)
             Engine(
-                settings = settings(app),
+                settings = st,
                 log = LineStore(File(app.filesDir, "notif_viewer/entries.log"), 300, codec),
                 audit = LineStore(File(app.filesDir, "notif_viewer/audit.log"), 500, codec),
+                onCaptured = { captured, category ->
+                    com.zozpro.flowbridge.notif.core.ForwardPolicy.payload(
+                        captured, category,
+                        forwardEnabled = st.forwardEnabled,
+                        killSwitch = st.forwardKillSwitch,
+                        textMode = st.forwardTextMode,
+                    )?.let { com.zozpro.flowbridge.notif.outbox.NoopForwardSink.offer(it) }
+                },
             ).also { engineRef = it }
         }
     }

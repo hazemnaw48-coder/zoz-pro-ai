@@ -5,6 +5,9 @@ import com.zozpro.flowbridge.notif.core.NotifSettings
 class MemSettings : NotifSettings {
     override var captureEnabled = false
     override var retentionHours = 24
+    override var forwardEnabled = false
+    override var forwardTextMode = false
+    override var forwardKillSwitch = false
     private val sel = mutableSetOf<String>()
     private val seenMap = mutableMapOf<String, String>()
     override fun isSelected(pkg: String) = pkg in sel

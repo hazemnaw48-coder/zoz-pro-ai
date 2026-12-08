@@ -11,8 +11,8 @@ android {
         applicationId = "com.zozpro.flowbridge.auto2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 50
-        versionName = "0.9.10"
+        versionCode = 51
+        versionName = "1.0.0-notify-test"
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

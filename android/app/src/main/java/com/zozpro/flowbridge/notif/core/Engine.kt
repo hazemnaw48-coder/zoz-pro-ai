@@ -11,6 +11,7 @@ class Engine(
     val audit: LineStore,
     private val clock: () -> Long = { System.currentTimeMillis() },
     private val dedup: Dedup = Dedup(),
+    private val onCaptured: ((Captured, Category) -> Unit)? = null,
 ) {
     fun handle(c: Captured): Outcome {
         if (!settings.captureEnabled) return Outcome.CAPTURE_OFF
@@ -34,6 +35,7 @@ class Engine(
             ),
         )
         audit("CAPTURED", c.pkg, category.name)
+        onCaptured?.invoke(c, category)
         return Outcome.CAPTURED
     }
 

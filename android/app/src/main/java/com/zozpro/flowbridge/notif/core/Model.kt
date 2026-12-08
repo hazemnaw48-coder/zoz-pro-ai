@@ -38,6 +38,12 @@ data class Entry(
 interface NotifSettings {
     var captureEnabled: Boolean
     var retentionHours: Int
+    /** Off by default: the owner has to opt in on the device. */
+    var forwardEnabled: Boolean
+    /** Off by default: metadata only. */
+    var forwardTextMode: Boolean
+    /** Checked before anything is built; the owner can flip it at any time. */
+    var forwardKillSwitch: Boolean
     fun isSelected(pkg: String): Boolean
     fun setSelected(pkg: String, selected: Boolean)
     fun noteSeen(pkg: String, label: String)

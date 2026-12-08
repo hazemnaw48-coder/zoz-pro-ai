@@ -111,6 +111,26 @@ private fun ViewerScreen() {
             }
             if (note.isNotEmpty()) Text(note)
         }
+        item {
+            Text("تجهيز الإرسال الاختباري (متوقف افتراضيًا)", style = MaterialTheme.typography.titleMedium)
+            Text(
+                "هذه النسخة لا ترسل شيئًا عبر الشبكة: تبني الحمولة محليًا فقط وتُسقطها. الوجهة ثابتة في الكود " +
+                    "ولا يمكن تعديلها من هنا، ولا يوجد أي مفتاح في التطبيق. رموز التحقق وأرقام البطاقات تُرفض قبل أي بناء للحمولة. " +
+                    "لا نص رسالة إلا إذا شغّلت الخيار الثاني بنفسك.",
+            )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = settings.forwardEnabled, onCheckedChange = { settings.forwardEnabled = it; tick++ })
+                Text("تجهيز الحمولة " + if (settings.forwardEnabled) "مفعّل" else "متوقف (افتراضي)")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = settings.forwardTextMode, onCheckedChange = { settings.forwardTextMode = it; tick++ })
+                Text("تضمين نص الرسالة (افتراضيًا لا)")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Switch(checked = settings.forwardKillSwitch, onCheckedChange = { settings.forwardKillSwitch = it; tick++ })
+                Text("مفتاح إيقاف فوري " + if (settings.forwardKillSwitch) "مفعّل" else "غير مفعّل")
+            }
+        }
         item { Text("التطبيقات (كلها متوقفة افتراضيًا)", style = MaterialTheme.typography.titleMedium) }
         items(apps, key = { it.pkg }) { app ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
