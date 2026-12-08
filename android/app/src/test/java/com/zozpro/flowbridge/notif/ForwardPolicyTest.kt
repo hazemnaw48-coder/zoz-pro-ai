@@ -68,12 +68,12 @@ class ForwardPolicyTest {
 
     @Test fun theDestinationIsConstantAndStrictlyChecked() {
         assertTrue(ForwardPolicy.isAllowedEndpoint(ForwardPolicy.ENDPOINT))
-        assertTrue(ForwardPolicy.isAllowedEndpoint("https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify"))
-        assertFalse(ForwardPolicy.isAllowedEndpoint("http://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify"))
+        assertTrue(ForwardPolicy.isAllowedEndpoint("https://${ForwardPolicy.HOST}/ingest/appcontrol-notify"))
+        assertFalse(ForwardPolicy.isAllowedEndpoint("http://${ForwardPolicy.HOST}/ingest/appcontrol-notify"))
         assertFalse(ForwardPolicy.isAllowedEndpoint("https://evil.example/ingest/appcontrol-notify"))
-        assertFalse(ForwardPolicy.isAllowedEndpoint("https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/other"))
-        assertFalse(ForwardPolicy.isAllowedEndpoint("https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify?x=1"))
-        assertFalse(ForwardPolicy.isAllowedEndpoint("https://user@zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify"))
-        assertFalse(ForwardPolicy.isAllowedEndpoint("https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev.evil.example/ingest/appcontrol-notify"))
+        assertFalse(ForwardPolicy.isAllowedEndpoint("https://${ForwardPolicy.HOST}/other"))
+        assertFalse(ForwardPolicy.isAllowedEndpoint("https://${ForwardPolicy.HOST}/ingest/appcontrol-notify?x=1"))
+        assertFalse(ForwardPolicy.isAllowedEndpoint("https://user@${ForwardPolicy.HOST}/ingest/appcontrol-notify"))
+        assertFalse(ForwardPolicy.isAllowedEndpoint("https://${ForwardPolicy.HOST}.evil.example/ingest/appcontrol-notify"))
     }
 }

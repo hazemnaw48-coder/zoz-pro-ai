@@ -13,7 +13,7 @@ package com.zozpro.flowbridge.notif.core
  */
 object ForwardPolicy {
     const val ALLOWED_PACKAGE = "com.whatsapp.w4b"
-    const val HOST = "zoz-appcontrol-notify-test.elzozhazem379.workers.dev"
+    const val HOST = "zoz-appcontrol-auto2.elzozhazem379.workers.dev"
     const val INGEST_PATH = "/ingest/appcontrol-notify"
     const val ENROLL_PATH = "/device/enroll"
     const val ENDPOINT = "https://$HOST$INGEST_PATH"

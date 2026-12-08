@@ -1,0 +1,6 @@
+# Build outputs and machine-local paths. The Android module builds in place, so these must never be
+# committed: they are large binaries and they carry absolute paths from whichever machine ran Gradle.
+.gradle/
+build/
+app/build/
+local.properties

@@ -50,10 +50,10 @@ class ForwardSendTest {
     @Test fun aTamperedEndpointIsRefusedBeforeAnyNetworkCall() {
         val t = FakeTransport()
         for (bad in listOf(
-            "http://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify",
+            "http://${ForwardPolicy.HOST}/ingest/appcontrol-notify",
             "https://evil.example/ingest/appcontrol-notify",
-            "https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify?x=1",
-            "https://user@zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify",
+            "https://${ForwardPolicy.HOST}/ingest/appcontrol-notify?x=1",
+            "https://user@${ForwardPolicy.HOST}/ingest/appcontrol-notify",
         )) {
             val sink = HttpForwardSink(t, { "testkey" }, endpoint = bad)
             assertEquals(HttpForwardSink.CODE_BAD_ENDPOINT, sink.offer(payload()!!))

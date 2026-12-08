@@ -33,7 +33,9 @@ class PreservationTest {
     @Test fun accessibilityServiceDeclarationIsStillThereUnchanged() {
         assertTrue(manifest.contains("android:name=\".FlowAutomationService\""))
         assertTrue(manifest.contains("android:resource=\"@xml/zoz_flow_accessibility\""))
-        assertTrue(manifest.contains("android:label=\"ZOZ App Control 0.9.10\""))
+        // The side build carries its own launcher label so it cannot be mistaken for the installed
+        // app; the service declaration itself is untouched.
+        assertTrue(manifest.contains("android:label=\"ZOZ App Control side 1.2\""))
     }
 
     @Test fun listenerServiceIsDeclaredWithItsBindPermissionOnly() {
@@ -123,7 +125,7 @@ class PreservationTest {
                 assertTrue("unexpected endpoint in ${f.name}: ${m.value}", allowed)
             }
         }
-        assertEquals("zoz-appcontrol-notify-test.elzozhazem379.workers.dev", ForwardPolicy.HOST)
+        assertEquals("zoz-appcontrol-auto2.elzozhazem379.workers.dev", ForwardPolicy.HOST)
         assertTrue(ForwardPolicy.ENDPOINT.startsWith("https://" + ForwardPolicy.HOST))
         assertTrue(ForwardPolicy.ENROLL_ENDPOINT.startsWith("https://" + ForwardPolicy.HOST))
         assertTrue("no URL may point anywhere else", found >= 0)
