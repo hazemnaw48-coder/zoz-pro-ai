@@ -38,6 +38,16 @@ class NotifEventTest {
     }
 
     @Test
+    fun jsonIsByteForByteTheWorkerContractPayload() {
+        // The same literal is asserted in workers/appcontrol-d1/checks/contract.check.mjs, which posts
+        // it to the real Worker handler. If either side changes the wire body, one of the two fails.
+        assertEquals(
+            "{\"v\":1,\"event\":\"posted\",\"package\":\"com.whatsapp.w4b\",\"postedAt\":\"2023-11-14T22:13:20Z\",\"key\":\"102ff6f49e2520c75d8ca90848e42f88\"}",
+            NotifEvent("com.whatsapp.w4b", 42, 1_700_000_000_000L).json(),
+        )
+    }
+
+    @Test
     fun onlyWhatsAppBusinessIsAllowed() {
         assertTrue(event.allowed())
         assertFalse(event.copy(packageName = "com.whatsapp").allowed())

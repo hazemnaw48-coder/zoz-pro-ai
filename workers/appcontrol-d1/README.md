@@ -95,6 +95,7 @@ Kill switch: `zoz_pro_engine_settings.notif_ingest_enabled = '1'` enables ingest
     node checks/adapter.check.mjs       # 43 assertions, control plane
     node checks/notif.check.mjs         # 18 assertions, notification plane + latency
     node checks/integration.check.mjs   # 14 assertions, both planes on one D1
+    node checks/contract.check.mjs      # 19 assertions, the Android wire body through the Worker
 
 All three run against real SQLite through a D1-shaped shim, which needs Node 22.5 or newer
 (`node:sqlite`). They are plain scripts, not `node --test` files, and they sit outside a `test/`
