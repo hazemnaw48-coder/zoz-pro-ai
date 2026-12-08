@@ -117,12 +117,8 @@ private fun ViewerScreen() {
             if (note.isNotEmpty()) Text(note)
         }
         item {
-            Text("تجهيز الإرسال الاختباري (متوقف افتراضيًا)", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "هذه النسخة لا ترسل شيئًا عبر الشبكة: تبني الحمولة محليًا فقط وتُسقطها. الوجهة ثابتة في الكود " +
-                    "ولا يمكن تعديلها من هنا، ولا يوجد أي مفتاح في التطبيق. رموز التحقق وأرقام البطاقات تُرفض قبل أي بناء للحمولة. " +
-                    "لا نص رسالة إلا إذا شغّلت الخيار الثاني بنفسك.",
-            )
+            Text(NotifCopy.SEND_SECTION_TITLE, style = MaterialTheme.typography.titleMedium)
+            Text(NotifCopy.SEND_NOTICE)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Switch(checked = settings.forwardEnabled, onCheckedChange = { settings.forwardEnabled = it; tick++ })
                 Text("تجهيز الحمولة " + if (settings.forwardEnabled) "مفعّل" else "متوقف (افتراضي)")

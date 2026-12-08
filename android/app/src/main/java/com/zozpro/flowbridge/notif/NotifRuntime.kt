@@ -24,7 +24,7 @@ class AndroidNotifSettings(private val prefs: SharedPreferences) : NotifSettings
         set(v) { prefs.edit().putInt("retention_h", v.coerceIn(1, Engine.MAX_RETENTION_HOURS)).apply() }
 
     override var forwardEnabled: Boolean
-        get() = prefs.getBoolean("fwd_on", false)
+        get() = prefs.getBoolean("fwd_on", NotifCopy.DEFAULT_FORWARD_ENABLED)
         set(v) { prefs.edit().putBoolean("fwd_on", v).apply() }
 
     override var forwardTextMode: Boolean
