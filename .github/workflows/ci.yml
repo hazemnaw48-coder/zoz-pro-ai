@@ -32,18 +32,26 @@ jobs:
           gradle-version: "8.9"
       - name: Run Android unit tests, lint, and assemble
         working-directory: android
-        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --stacktrace
-      - name: Verify APK and checksum
+        run: gradle :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease --no-daemon --stacktrace
+      - name: Verify safe release manifest and APK
+        shell: bash
         run: |
           set -euo pipefail
-          test -s android/app/build/outputs/apk/debug/app-debug.apk
-          sha256sum android/app/build/outputs/apk/debug/app-debug.apk | tee android/app/build/outputs/apk/debug/SHA256SUMS.txt
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          test -s "$APK"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump xmltree "$APK" AndroidManifest.xml > /tmp/appcontrol-manifest.txt
+          if grep -E 'BIND_NOTIFICATION_LISTENER_SERVICE|NotificationListenerService|BIND_ACCESSIBILITY_SERVICE|AccessibilityService|MANAGE_EXTERNAL_STORAGE' /tmp/appcontrol-manifest.txt; then
+            echo 'Restricted service or permission remains in safe APK manifest' >&2
+            exit 1
+          fi
+          sha256sum "$APK" | tee android/app/build/outputs/apk/release/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: zoz-bridge-0.9.5-apk
+          name: zoz-appcontrol-1.2.2-safe-apk
           path: |
-            android/app/build/outputs/apk/debug/app-debug.apk
-            android/app/build/outputs/apk/debug/SHA256SUMS.txt
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/release/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
 
