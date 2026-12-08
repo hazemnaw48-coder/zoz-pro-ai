@@ -46,7 +46,7 @@ today; the Worker needs its own owner identity before those can move. Failing cl
 
 ## Tests
 
-    node test/adapter.test.mjs
+    node checks/adapter.check.mjs
 
 43 assertions, all green, run against real SQLite (`node:sqlite`) through a D1-shaped shim:
 pairing + replay, auth, capability grants, queue/claim/lease/completion, ui_control and
@@ -92,10 +92,13 @@ Kill switch: `zoz_pro_engine_settings.notif_ingest_enabled = '1'` enables ingest
 
 ## Tests
 
-    node test/adapter.test.mjs       # 43 assertions, control plane
-    node test/notif.test.mjs         # 18 assertions, notification plane + latency
-    node test/integration.test.mjs   # 14 assertions, both planes on one D1
+    node checks/adapter.check.mjs       # 43 assertions, control plane
+    node checks/notif.check.mjs         # 18 assertions, notification plane + latency
+    node checks/integration.check.mjs   # 14 assertions, both planes on one D1
 
-All three run against real SQLite through a D1-shaped shim. `notif.test.mjs` also reports handler
+All three run against real SQLite through a D1-shaped shim, which needs Node 22.5 or newer
+(`node:sqlite`). They are plain scripts, not `node --test` files, and they sit outside a `test/`
+directory on purpose: the repository root runs `node --test`, which executes every file under a
+`test/` directory on the runner's Node 20 and fails on `node:sqlite` before the first assertion. `notif.test.mjs` also reports handler
 latency over 500 ingests and localhost HTTP round trip over 100 requests. Those numbers are the
 server side only: no TLS, no mobile radio, no phone. Real device latency is unmeasured.
