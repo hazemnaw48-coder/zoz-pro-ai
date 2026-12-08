@@ -35,6 +35,10 @@ class AndroidNotifSettings(private val prefs: SharedPreferences) : NotifSettings
         get() = prefs.getBoolean("fwd_kill", false)
         set(v) { prefs.edit().putBoolean("fwd_kill", v).apply() }
 
+    override var forwardLastResult: String
+        get() = prefs.getString("fwd_last", "") ?: ""
+        set(v) { prefs.edit().putString("fwd_last", v.take(64)).apply() }
+
     override fun isSelected(pkg: String): Boolean = prefs.getBoolean("sel_$pkg", false)
 
     override fun setSelected(pkg: String, selected: Boolean) {
@@ -100,9 +104,44 @@ object NotifRuntime {
                         forwardEnabled = st.forwardEnabled,
                         killSwitch = st.forwardKillSwitch,
                         textMode = st.forwardTextMode,
-                    )?.let { com.zozpro.flowbridge.notif.outbox.NoopForwardSink.offer(it) }
+                    )?.let { payload -> ForwardWiring.deliver(payload, st) }
                 },
             ).also { engineRef = it }
+        }
+    }
+}
+
+/**
+ * Builds the delivery path once. With no test key configured the app has no network path at all
+ * (NoopForwardSink). Delivery runs on a single background thread so the notification listener is
+ * never blocked, and a failure can only ever produce a short code in the settings.
+ */
+object ForwardWiring {
+    private val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    @Volatile private var sinkRef: com.zozpro.flowbridge.notif.outbox.ForwardSink? = null
+
+    fun sink(): com.zozpro.flowbridge.notif.outbox.ForwardSink = sinkRef ?: synchronized(this) {
+        sinkRef ?: run {
+            val key = com.zozpro.flowbridge.BuildConfig.ZOZ_NOTIFY_TEST_KEY
+            val built: com.zozpro.flowbridge.notif.outbox.ForwardSink =
+                if (key.isBlank()) com.zozpro.flowbridge.notif.outbox.NoopForwardSink
+                else com.zozpro.flowbridge.notif.outbox.HttpForwardSink(
+                    com.zozpro.flowbridge.notif.outbox.HttpsForwardTransport(),
+                    { com.zozpro.flowbridge.BuildConfig.ZOZ_NOTIFY_TEST_KEY },
+                )
+            built.also { sinkRef = it }
+        }
+    }
+
+    fun deliver(payload: com.zozpro.flowbridge.notif.core.ForwardPolicy.Payload, settings: AndroidNotifSettings) {
+        executor.execute {
+            val code = try {
+                sink().offer(payload)
+            } catch (t: Throwable) {
+                "failed:exception"
+            }
+            settings.forwardLastResult = code
         }
     }
 }

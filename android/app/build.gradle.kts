@@ -1,8 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+
+// Test-only values come from local.properties (never committed) or -P / environment. Nothing is
+// hardcoded in source, and the build fails closed to an empty value which disables all delivery.
+val localProps = Properties().apply {
+    val f = rootProject.file("local.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+fun testProp(name: String): String {
+    val raw = (project.findProperty(name) as String?)
+        ?: localProps.getProperty(name)
+        ?: System.getenv(name.uppercase().replace('.', '_'))
+        ?: ""
+    return raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
+}
+
+val notifyTestKey = testProp("zozNotifyTestKey")
+val testStoreFile = testProp("zozTestStoreFile")
+val testStorePassword = testProp("zozTestStorePassword")
+val testKeyAlias = testProp("zozTestKeyAlias")
 
 android {
     namespace = "com.zozpro.flowbridge"
@@ -11,8 +33,31 @@ android {
         applicationId = "com.zozpro.flowbridge.auto2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 51
-        versionName = "1.0.0-notify-test"
+        versionCode = 52
+        versionName = "1.1.0-inbound-test"
+        buildConfigField("String", "ZOZ_NOTIFY_TEST_KEY", "\"$notifyTestKey\"")
+    }
+    signingConfigs {
+        create("testRelease") {
+            if (testStoreFile.isNotEmpty() && testStorePassword.isNotEmpty() && testKeyAlias.isNotEmpty()) {
+                storeFile = file(testStoreFile)
+                storePassword = testStorePassword
+                keyAlias = testKeyAlias
+                keyPassword = testStorePassword
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            applicationIdSuffix = ".sbstest"
+            versionNameSuffix = "-sbs"
+        }
+        release {
+            isMinifyEnabled = false
+            applicationIdSuffix = ".sbstest"
+            versionNameSuffix = "-sbs"
+            signingConfig = signingConfigs.getByName("testRelease")
+        }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

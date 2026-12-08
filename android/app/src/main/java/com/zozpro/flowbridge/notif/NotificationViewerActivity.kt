@@ -129,6 +129,7 @@ private fun ViewerScreen() {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Switch(checked = settings.forwardKillSwitch, onCheckedChange = { settings.forwardKillSwitch = it; tick++ })
                 Text("مفتاح إيقاف فوري " + if (settings.forwardKillSwitch) "مفعّل" else "غير مفعّل")
+                Text("آخر محاولة إرسال: " + (if (settings.forwardLastResult.isBlank()) "لا شيء" else settings.forwardLastResult))
             }
         }
         item { Text("التطبيقات (كلها متوقفة افتراضيًا)", style = MaterialTheme.typography.titleMedium) }

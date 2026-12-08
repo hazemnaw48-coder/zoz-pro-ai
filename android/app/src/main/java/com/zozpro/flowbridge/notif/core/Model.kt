@@ -44,6 +44,8 @@ interface NotifSettings {
     var forwardTextMode: Boolean
     /** Checked before anything is built; the owner can flip it at any time. */
     var forwardKillSwitch: Boolean
+    /** Short machine code of the last delivery attempt ("sent", "duplicate", "no_key", "failed:..."). */
+    var forwardLastResult: String
     fun isSelected(pkg: String): Boolean
     fun setSelected(pkg: String, selected: Boolean)
     fun noteSeen(pkg: String, label: String)
