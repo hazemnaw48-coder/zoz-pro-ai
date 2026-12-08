@@ -57,3 +57,45 @@ sensitive-text gates, intake-token rotation, production completion, revocation, 
 - file bytes: uploads are signed URLs issued by Supabase Storage and validated in the app; moving
   them needs R2 and, for documents, an app change (`MainActivity.kt:1616`);
 - the intake API (`zoz-pro-youtube-analytics`, 44 actions) and the panel/owner surface.
+
+---
+
+# Notification plane (event-driven ingest)
+
+Same Worker, same D1, second credential plane. The phone sends one event per notification as it
+arrives; nothing polls.
+
+| Route | Auth | Body | Response |
+| --- | --- | --- | --- |
+| `POST /device/enroll` | one-time code | `{code, device_id}` | `{ok, credential, device_id, enrolled_at}` |
+| `POST /ingest/appcontrol-notify` | `x-zoz-device-credential` | `{v, event, package, postedAt, key}` | `{ok, duplicate, event_id?, received_at}` |
+| `GET /health` | none | | `{ok, plane, kill_switch}` |
+| `* /admin/...` | none | | `501 owner_auth_not_implemented` |
+
+Errors: `bad_code` / `code_expired_or_used` / `code_already_used`, `device_not_paired_or_revoked`,
+`kill_switch` (503), `content_field_rejected`, `unknown_field:<name>`, `package_not_allowed`,
+`bad_key`, `bad_posted_at`, `posted_at_out_of_range`, `bad_version`.
+
+Why the payload cannot carry content:
+
+- `v` is the constant 1; `event` is the constant `posted`;
+- `package` is the app id, allowlisted to `com.whatsapp.w4b`;
+- `postedAt` is the timestamp the OS stamped on the notification;
+- `key` is the first 32 hex chars of `SHA-256(package|notification id|postTime)`;
+- any other key is refused (`unknown_field`), and a content key (`text`, `from`, `title`, `body`,
+  `sender`, `phone`, `chat`, `jid`, `preview`, `media`, `url`, `contact`, `content`, `message`,
+  `number`) is refused with `content_field_rejected` even when it is empty;
+- the D1 table has no column that could hold any of those.
+
+Kill switch: `zoz_pro_engine_settings.notif_ingest_enabled = '1'` enables ingest; anything else is
+`503 kill_switch`. It is off until the owner sets it.
+
+## Tests
+
+    node test/adapter.test.mjs       # 43 assertions, control plane
+    node test/notif.test.mjs         # 18 assertions, notification plane + latency
+    node test/integration.test.mjs   # 14 assertions, both planes on one D1
+
+All three run against real SQLite through a D1-shaped shim. `notif.test.mjs` also reports handler
+latency over 500 ingests and localhost HTTP round trip over 100 requests. Those numbers are the
+server side only: no TLS, no mobile radio, no phone. Real device latency is unmeasured.

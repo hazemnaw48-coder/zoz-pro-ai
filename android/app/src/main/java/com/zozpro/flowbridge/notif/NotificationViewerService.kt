@@ -11,8 +11,15 @@ import com.zozpro.flowbridge.notif.core.Captured
  * It never replies, posts, cancels or snoozes notifications, and never acts in other apps.
  */
 class NotificationViewerService : NotificationListenerService() {
+    override fun onCreate() {
+        super.onCreate()
+        NotifNetwork.watch(this)
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
+        // Event plane first: package, id and post time only, no extras, sent as it happens.
+        NotifEvents.onPosted(this, sbn)
         val n = sbn.notification ?: return
         if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         val extras = n.extras

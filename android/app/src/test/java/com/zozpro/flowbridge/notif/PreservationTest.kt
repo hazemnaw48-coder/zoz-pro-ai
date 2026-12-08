@@ -61,28 +61,43 @@ class PreservationTest {
      * The inbound-only sending layer needs exactly one file with network code. Every other file in the
      * module stays free of network, of any send/act capability, and of Accessibility. The reviewed
      * transport may not log and may not retry.
+     *
+     * Scheduled work is counted separately from the transport, and is allowed in exactly one file: the
+     * event trigger. That file may not poll. A periodic request, an alarm or a timer anywhere in the
+     * module fails this test, so the plane stays event-driven.
      */
     @Test fun networkCodeLivesInExactlyOneReviewedFile() {
-        val network = listOf("java.net", "HttpURLConnection", "okhttp", "Socket", "WorkManager")
+        val transport = listOf("java.net", "HttpURLConnection", "okhttp", "Socket")
+        val scheduled = listOf("WorkManager", "AlarmManager", "setPeriodic", "PeriodicWorkRequest", "Timer(")
         val actBanned = listOf(
             "sendTextMessage", "SmsManager", "AccessibilityService", "AccessibilityNodeInfo", "performAction",
             "dispatchGesture", "cancelNotification", "snoozeNotification", "Intent.ACTION_SEND", "ACTION_SENDTO",
             "RemoteInput", "PendingIntent", "startActivity(Intent.createChooser",
         )
         val allowedNetworkFile = "HttpsForwardTransport.kt"
+        val allowedScheduledFile = "NotifEvents.kt"
         var networkFiles = 0
+        var scheduledFiles = 0
         File(main, "java/com/zozpro/flowbridge/notif").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             val body = codeOnly(f)
             actBanned.forEach { b -> assertFalse("${f.name} contains $b", body.contains(b)) }
-            if (network.any { body.contains(it) }) {
+            if (transport.any { body.contains(it) }) {
                 networkFiles++
                 assertEquals("only the reviewed transport may use the network", allowedNetworkFile, f.name)
                 assertFalse("${f.name} must not log", body.contains("android.util.Log") || body.contains("println("))
                 assertFalse("${f.name} must not retry", body.contains("retry"))
                 assertFalse("${f.name} must not follow redirects", body.contains("instanceFollowRedirects = true"))
             }
+            if (scheduled.any { body.contains(it) }) {
+                scheduledFiles++
+                assertEquals("only the event trigger may schedule work", allowedScheduledFile, f.name)
+                assertFalse("${f.name} must not poll", body.contains("PeriodicWorkRequest") || body.contains("setPeriodic"))
+                assertFalse("${f.name} must not use an alarm", body.contains("AlarmManager"))
+                assertFalse("${f.name} must not run a timer", body.contains("Timer("))
+            }
         }
         assertEquals(1, networkFiles)
+        assertEquals(1, scheduledFiles)
     }
 
     /** Every URL literal in the module points at the single test receiver over https. */
