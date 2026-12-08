@@ -98,14 +98,12 @@ object NotifRuntime {
                 settings = st,
                 log = LineStore(File(app.filesDir, "notif_viewer/entries.log"), 300, codec),
                 audit = LineStore(File(app.filesDir, "notif_viewer/audit.log"), 500, codec),
-                onCaptured = { captured, category ->
-                    com.zozpro.flowbridge.notif.core.ForwardPolicy.payload(
-                        captured, category,
-                        forwardEnabled = st.forwardEnabled,
-                        killSwitch = st.forwardKillSwitch,
-                        textMode = st.forwardTextMode,
-                    )?.let { payload -> ForwardWiring.deliver(payload, st, app) }
-                },
+                // Local viewer only. The single forwarder is the event plane (NotifEvents ->
+                // NotifDispatcher), whose payload has no field for text, sender, number or chat.
+                // This callback used to also build a content-capable payload (ForwardPolicy.payload:
+                // masked sender, optional full text) and post it, which would have sent twice per
+                // notification and put a sender on the wire. Owner rule 2026-12-08: metadata only.
+                onCaptured = { _, _ -> },
             ).also { engineRef = it }
         }
     }

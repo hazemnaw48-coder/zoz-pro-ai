@@ -100,6 +100,19 @@ class PreservationTest {
         assertEquals(1, scheduledFiles)
     }
 
+    /**
+     * One forwarder only. The capture callback used to build a content-capable payload and post it as
+     * well, which would have sent twice per notification and put a masked sender on the wire. The event
+     * plane is the only sender, and it has no field for content.
+     */
+    @Test fun onlyTheEventPlaneForwards() {
+        val runtime = codeOnly(File(main, "java/com/zozpro/flowbridge/notif/NotifRuntime.kt"))
+        assertFalse("the content-capable capture payload must not be wired", runtime.contains("ForwardPolicy.payload("))
+        assertFalse("the capture path must not deliver", runtime.contains("ForwardWiring.deliver("))
+        val events = codeOnly(File(main, "java/com/zozpro/flowbridge/notif/NotifEvents.kt"))
+        assertTrue("the event plane is the sender", events.contains("NotifDispatcher("))
+    }
+
     /** Every URL literal in the module points at the single test receiver over https. */
     @Test fun theOnlyEndpointInTheModuleIsTheTestReceiver() {
         var found = 0
