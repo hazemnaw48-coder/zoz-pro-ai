@@ -56,7 +56,15 @@ android {
             isMinifyEnabled = false
             applicationIdSuffix = ".sbstest"
             versionNameSuffix = "-sbs"
-            signingConfig = signingConfigs.getByName("testRelease")
+            // No signing key is created without the owner's explicit approval: until a dedicated
+            // test keystore is provided through build properties, the release build type is signed
+            // with the build key so it can still be installed for a single device test.
+            signingConfig =
+                if (testStoreFile.isNotEmpty() && testStorePassword.isNotEmpty() && testKeyAlias.isNotEmpty()) {
+                    signingConfigs.getByName("testRelease")
+                } else {
+                    signingConfigs.getByName("debug")
+                }
         }
     }
     buildFeatures { compose = true; buildConfig = true }
