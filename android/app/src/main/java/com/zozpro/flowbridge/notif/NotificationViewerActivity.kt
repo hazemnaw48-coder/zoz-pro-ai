@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +41,9 @@ import com.zozpro.flowbridge.notif.core.needsOwner
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Separate, optional screen. Local display and suggested drafts only. Nothing here sends anything. */
 class NotificationViewerActivity : ComponentActivity() {
@@ -130,6 +135,36 @@ private fun ViewerScreen() {
                 Switch(checked = settings.forwardKillSwitch, onCheckedChange = { settings.forwardKillSwitch = it; tick++ })
                 Text("مفتاح إيقاف فوري " + if (settings.forwardKillSwitch) "مفعّل" else "غير مفعّل")
                 Text("آخر محاولة إرسال: " + (if (settings.forwardLastResult.isBlank()) "لا شيء" else settings.forwardLastResult))
+                var pairCode by remember { mutableStateOf("") }
+                var pairStatus by remember { mutableStateOf("") }
+                val pairScope = rememberCoroutineScope()
+                val pairCtx = LocalContext.current
+                OutlinedTextField(
+                    value = pairCode,
+                    onValueChange = { pairCode = it.uppercase().take(16) },
+                    label = { Text("رمز الاقتران") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(onClick = {
+                    val code = pairCode.trim()
+                    if (code.isNotEmpty()) {
+                        pairStatus = "جارٍ الاقتران"
+                        pairScope.launch {
+                            val r = withContext(Dispatchers.IO) { Pairing.enroll(pairCtx, code) }
+                            pairStatus = r
+                            if (r == "paired") pairCode = ""
+                            tick++
+                        }
+                    }
+                }) { Text("اقتران الجهاز") }
+                Text(
+                    "حالة الاقتران: " + when {
+                        pairStatus.isNotBlank() -> pairStatus
+                        Pairing.isPaired(pairCtx) -> "مقترن"
+                        else -> "غير مقترن"
+                    },
+                )
             }
         }
         item { Text("التطبيقات (كلها متوقفة افتراضيًا)", style = MaterialTheme.typography.titleMedium) }

@@ -37,13 +37,13 @@ class ForwardSendTest {
         textMode = textMode,
     )
 
-    @Test fun withoutATestKeyNothingIsSent() {
+    @Test fun withoutADeviceCredentialNothingIsSent() {
         val t = FakeTransport()
         val sink = HttpForwardSink(t, { null })
-        assertEquals(HttpForwardSink.CODE_NO_KEY, sink.offer(payload()!!))
+        assertEquals(HttpForwardSink.CODE_NO_CREDENTIAL, sink.offer(payload()!!))
         assertEquals(0, t.calls.size)
         val sink2 = HttpForwardSink(t, { "   " })
-        assertEquals(HttpForwardSink.CODE_NO_KEY, sink2.offer(payload()!!))
+        assertEquals(HttpForwardSink.CODE_NO_CREDENTIAL, sink2.offer(payload()!!))
         assertEquals(0, t.calls.size)
     }
 
@@ -69,12 +69,12 @@ class ForwardSendTest {
         assertEquals(1, t.calls.size)
         val (url, headers, body) = t.calls[0]
         assertEquals(ForwardPolicy.ENDPOINT, url)
-        assertEquals("testkey", headers["x-zoz-notify-secret"])
+        assertEquals("testkey", headers["x-zoz-device-credential"])
         assertEquals(p.json, body)
         assertTrue(headers["Content-Type"]!!.startsWith("application/json"))
     }
 
-    @Test fun theKeyNeverAppearsInTheBody() {
+    @Test fun theCredentialNeverAppearsInTheBody() {
         val t = FakeTransport()
         HttpForwardSink(t, { "testkey" }).offer(payload()!!)
         assertFalse(t.calls[0].third.contains("testkey"))

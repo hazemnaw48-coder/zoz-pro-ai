@@ -104,7 +104,7 @@ object NotifRuntime {
                         forwardEnabled = st.forwardEnabled,
                         killSwitch = st.forwardKillSwitch,
                         textMode = st.forwardTextMode,
-                    )?.let { payload -> ForwardWiring.deliver(payload, st) }
+                    )?.let { payload -> ForwardWiring.deliver(payload, st, app) }
                 },
             ).also { engineRef = it }
         }
@@ -121,27 +121,51 @@ object ForwardWiring {
 
     @Volatile private var sinkRef: com.zozpro.flowbridge.notif.outbox.ForwardSink? = null
 
-    fun sink(): com.zozpro.flowbridge.notif.outbox.ForwardSink = sinkRef ?: synchronized(this) {
+    fun sink(ctx: Context): com.zozpro.flowbridge.notif.outbox.ForwardSink = sinkRef ?: synchronized(this) {
         sinkRef ?: run {
-            val key = com.zozpro.flowbridge.BuildConfig.ZOZ_NOTIFY_TEST_KEY
-            val built: com.zozpro.flowbridge.notif.outbox.ForwardSink =
-                if (key.isBlank()) com.zozpro.flowbridge.notif.outbox.NoopForwardSink
-                else com.zozpro.flowbridge.notif.outbox.HttpForwardSink(
-                    com.zozpro.flowbridge.notif.outbox.HttpsForwardTransport(),
-                    { com.zozpro.flowbridge.BuildConfig.ZOZ_NOTIFY_TEST_KEY },
-                )
-            built.also { sinkRef = it }
+            // The credential is read at send time, so pairing on the device takes effect immediately
+            // and an unpaired device has no credential to send.
+            val store = com.zozpro.flowbridge.notif.outbox.AndroidCredentialStore(ctx)
+            com.zozpro.flowbridge.notif.outbox.HttpForwardSink(
+                com.zozpro.flowbridge.notif.outbox.HttpsForwardTransport(),
+                { store.credential() },
+            ).also { sinkRef = it }
         }
     }
 
-    fun deliver(payload: com.zozpro.flowbridge.notif.core.ForwardPolicy.Payload, settings: AndroidNotifSettings) {
+    fun deliver(
+        payload: com.zozpro.flowbridge.notif.core.ForwardPolicy.Payload,
+        settings: AndroidNotifSettings,
+        ctx: Context,
+    ) {
         executor.execute {
             val code = try {
-                sink().offer(payload)
+                sink(ctx).offer(payload)
             } catch (t: Throwable) {
                 "failed:exception"
             }
             settings.forwardLastResult = code
         }
     }
+}
+
+/**
+ * Device enrollment: exchanges a single-use pairing code for a device credential and seals it with
+ * the Android Keystore key. Blocking; call it off the main thread. Returns a short status code.
+ */
+object Pairing {
+    fun enroll(ctx: Context, code: String): String {
+        val store = com.zozpro.flowbridge.notif.outbox.AndroidCredentialStore(ctx)
+        val result = com.zozpro.flowbridge.notif.outbox.HttpsPairingClient().enroll(code, store.deviceId())
+        return when (result) {
+            is com.zozpro.flowbridge.notif.outbox.PairResult.Success -> {
+                store.saveCredential(result.credential)
+                "paired"
+            }
+            is com.zozpro.flowbridge.notif.outbox.PairResult.Failure -> result.code
+        }
+    }
+
+    fun isPaired(ctx: Context): Boolean =
+        com.zozpro.flowbridge.notif.outbox.AndroidCredentialStore(ctx).credential() != null
 }

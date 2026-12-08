@@ -13,22 +13,24 @@ package com.zozpro.flowbridge.notif.core
  */
 object ForwardPolicy {
     const val ALLOWED_PACKAGE = "com.whatsapp.w4b"
-    const val ENDPOINT = "https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev/ingest/appcontrol-notify"
-    private const val HOST = "zoz-appcontrol-notify-test.elzozhazem379.workers.dev"
-    private const val PATH = "/ingest/appcontrol-notify"
+    const val HOST = "zoz-appcontrol-notify-test.elzozhazem379.workers.dev"
+    const val INGEST_PATH = "/ingest/appcontrol-notify"
+    const val ENROLL_PATH = "/device/enroll"
+    const val ENDPOINT = "https://$HOST$INGEST_PATH"
+    const val ENROLL_ENDPOINT = "https://$HOST$ENROLL_PATH"
 
     data class Payload(val json: String, val dedupeKey: String)
 
     /** Strict: https only, no userinfo, exact host, exact path, no query or trailing junk. */
-    fun isAllowedEndpoint(url: String): Boolean {
+    fun isAllowedEndpoint(url: String, path: String = INGEST_PATH): Boolean {
         val u = url.trim()
         if (!u.startsWith("https://")) return false
         val rest = u.removePrefix("https://")
         if (rest.isEmpty() || rest.contains('@') || rest.contains(' ') || rest.contains('?')) return false
         val host = rest.substringBefore('/').lowercase()
         if (host != HOST) return false
-        val path = "/" + rest.substringAfter('/', "")
-        return path == PATH
+        val actual = "/" + rest.substringAfter('/', "")
+        return actual == path
     }
 
     fun payload(

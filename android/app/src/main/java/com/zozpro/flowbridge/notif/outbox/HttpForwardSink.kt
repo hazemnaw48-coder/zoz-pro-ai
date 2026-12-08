@@ -5,12 +5,12 @@ import com.zozpro.flowbridge.notif.core.ForwardPolicy
 /**
  * Delivers one metadata-only payload to the fixed isolated test endpoint.
  *
- * Refuses to send when the endpoint fails the strict check, when no test key is configured, or when
+ * Refuses to send when the endpoint fails the strict check, when this device is not paired, or when
  * the same payload key was already delivered by this process. It never logs anything.
  */
 class HttpForwardSink(
     private val transport: ForwardTransport,
-    private val keyProvider: () -> String?,
+    private val credentialProvider: () -> String?,
     private val endpoint: String = ForwardPolicy.ENDPOINT,
     private val maxRememberedKeys: Int = 500,
 ) : ForwardSink {
@@ -20,15 +20,15 @@ class HttpForwardSink(
     @Synchronized
     override fun offer(payload: ForwardPolicy.Payload): String {
         if (!ForwardPolicy.isAllowedEndpoint(endpoint)) return CODE_BAD_ENDPOINT
-        val key = keyProvider()?.trim().orEmpty()
-        if (key.isEmpty()) return CODE_NO_KEY
+        val credential = credentialProvider()?.trim().orEmpty()
+        if (credential.isEmpty()) return CODE_NO_CREDENTIAL
         if (payload.dedupeKey.isNotEmpty() && delivered.contains(payload.dedupeKey)) return CODE_DUPLICATE
 
         val result = transport.post(
             endpoint,
             mapOf(
                 "Content-Type" to "application/json; charset=utf-8",
-                "x-zoz-notify-secret" to key,
+                "x-zoz-device-credential" to credential,
                 "User-Agent" to "zoz-app-control-inbound-test/1",
             ),
             payload.json,
@@ -50,7 +50,7 @@ class HttpForwardSink(
     companion object {
         const val CODE_SENT = "sent"
         const val CODE_DUPLICATE = "duplicate"
-        const val CODE_NO_KEY = "no_key"
+        const val CODE_NO_CREDENTIAL = "no_credential"
         const val CODE_BAD_ENDPOINT = "bad_endpoint"
         const val CODE_SKIPPED = "skipped"
         const val CODE_FAILED = "failed"

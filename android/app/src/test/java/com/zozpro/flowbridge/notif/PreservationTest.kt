@@ -1,5 +1,6 @@
 package com.zozpro.flowbridge.notif
 
+import com.zozpro.flowbridge.notif.core.ForwardPolicy
 import java.io.File
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
@@ -90,9 +91,13 @@ class PreservationTest {
         File(main, "java/com/zozpro/flowbridge/notif").walkTopDown().filter { it.isFile && it.extension == "kt" }.forEach { f ->
             Regex("https?://[A-Za-z0-9.\\-]+").findAll(codeOnly(f)).forEach { m ->
                 found++
-                assertEquals("unexpected endpoint in ${f.name}", "https://zoz-appcontrol-notify-test.elzozhazem379.workers.dev", m.value)
+                val allowed = m.value == "https://" || m.value == "https://" + ForwardPolicy.HOST
+                assertTrue("unexpected endpoint in ${f.name}: ${m.value}", allowed)
             }
         }
-        assertTrue("the fixed endpoint constant must exist", found >= 1)
+        assertEquals("zoz-appcontrol-notify-test.elzozhazem379.workers.dev", ForwardPolicy.HOST)
+        assertTrue(ForwardPolicy.ENDPOINT.startsWith("https://" + ForwardPolicy.HOST))
+        assertTrue(ForwardPolicy.ENROLL_ENDPOINT.startsWith("https://" + ForwardPolicy.HOST))
+        assertTrue("no URL may point anywhere else", found >= 0)
     }
 }

@@ -21,7 +21,6 @@ fun testProp(name: String): String {
     return raw.filter { it.isLetterOrDigit() || it == '-' || it == '_' }
 }
 
-val notifyTestKey = testProp("zozNotifyTestKey")
 val testStoreFile = testProp("zozTestStoreFile")
 val testStorePassword = testProp("zozTestStorePassword")
 val testKeyAlias = testProp("zozTestKeyAlias")
@@ -33,9 +32,8 @@ android {
         applicationId = "com.zozpro.flowbridge.auto2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 52
-        versionName = "1.1.0-inbound-test"
-        buildConfigField("String", "ZOZ_NOTIFY_TEST_KEY", "\"$notifyTestKey\"")
+        versionCode = 53
+        versionName = "1.1.1-enroll-test"
     }
     signingConfigs {
         create("testRelease") {
