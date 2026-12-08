@@ -88,7 +88,8 @@ private fun loadFlowAccounts(prefs: android.content.SharedPreferences): List<Str
         .mapNotNull { index -> values.optString(index).trim().lowercase().takeIf { it.isNotBlank() } }
         .distinct()
 }.getOrDefault(emptyList())
-private const val API = "https://oxyzxbkwhafzaztraowc.supabase.co/functions/v1/zoz-pro-device-agent"
+// Control plane (pairing, heartbeat, device actions) runs on the standalone Worker + D1.
+private const val API = com.zozpro.flowbridge.net.EngineEndpoints.CONTROL_API
 private const val INTAKE_API = "https://oxyzxbkwhafzaztraowc.supabase.co/functions/v1/zoz-pro-youtube-analytics"
 private const val VOICEOVER_API = "https://oxyzxbkwhafzaztraowc.supabase.co/functions/v1/zoz-pro-voiceover"
 private const val PUBLIC_KEY = "sb_publishable_16GficzXgQUah0R8FnqUJQ_D-uBVtZm"
