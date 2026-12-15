@@ -46,6 +46,7 @@ on:
       - "canva-connect.html"
       - "canva-connect-v2.html"
       - "tiktok1ShjJDl7tDu6DbqXFuOmpvDQgPYBqPcZ.txt"
+      - "zoz-home/**"
   workflow_dispatch:
 permissions:
   contents: read
@@ -70,10 +71,8 @@ jobs:
           mkdir -p _site
           mkdir -p _site/fieldops
           cp -a fieldops/. _site/fieldops/
-          cp whatsapp-center.html analysis-production.html agent-control.html agent-control-preview.html index.html production-center.html production-workbench.html production-workbench.js channel-control.html company-office.html qwen-provider-connect.html video-provider-connect.html youtube-analytics.html youtube-manager.html studio.html proof-studio.html studio.css studio.js visual-production.js production-handoff.js pwa.js sw.js manifest.webmanifest zoz-icon.svg channel-dashboard.html dashboard.html android-app-factory.html app-control.html tool-credentials.html terms-of-service.html privacy-policy.html canva-connect.html canva-connect-v2.html tiktok1ShjJDl7tDu6DbqXFuOmpvDQgPYBqPcZ.txt software-factory.html intelligence.html customer-portal.html _site/
+          cp whatsapp-center.html analysis-production.html index.html production-center.html production-workbench.html production-workbench.js channel-control.html company-office.html qwen-provider-connect.html video-provider-connect.html youtube-analytics.html studio.css studio.js visual-production.js production-handoff.js pwa.js sw.js manifest.webmanifest zoz-icon.svg channel-dashboard.html dashboard.html android-app-factory.html app-control.html tool-credentials.html terms-of-service.html privacy-policy.html canva-connect-v2.html tiktok1ShjJDl7tDu6DbqXFuOmpvDQgPYBqPcZ.txt customer-portal.html _site/
           test -s _site/whatsapp-center.html
-          test -s _site/intelligence.html
-          grep -q "ZOZ Intelligence" _site/intelligence.html
           test -s _site/customer-portal.html
           grep -q "مِحور | MEHWAR" _site/customer-portal.html
           ! grep -Eiq "ZOZ Pro|ZOZ Group" _site/customer-portal.html
@@ -81,7 +80,6 @@ jobs:
           node --check /tmp/customer-portal-inline.js
           node -e "const fs=require('fs');const h=fs.readFileSync('_site/whatsapp-center.html','utf8');if(!h.includes('oxyzxbkwhafzaztraowc.supabase.co')||!h.includes('sb_publishable_')||h.includes('sb_publishable_preview')||!h.includes('zoz-whatsapp-control'))throw Error('WhatsApp center configuration missing or not production');const scripts=[...h.matchAll(/<script>([\s\S]*?)<\/script>/g)];if(!scripts.length)throw Error('WhatsApp center script missing');fs.writeFileSync('/tmp/whatsapp-center-inline.js',scripts[scripts.length-1][1]);"
           node --check /tmp/whatsapp-center-inline.js
-          test -s _site/software-factory.html
           test -s _site/dashboard.html
           test -s _site/fieldops/index.html
           test -s _site/fieldops/config.js
@@ -89,6 +87,13 @@ jobs:
           node -e "JSON.parse(require('fs').readFileSync('_site/fieldops/manifest.webmanifest','utf8'))"
           node -e "const fs=require('fs');const c=fs.readFileSync('_site/fieldops/config.js','utf8');if(!c.includes('https://oxyzxbkwhafzaztraowc.supabase.co')||!c.includes('sb_publishable_')||c.includes('YOUR_')||/service_role|sb_secret_/i.test(c))throw Error('FieldOps Supabase config is missing, placeholder, or unsafe');const h=fs.readFileSync('_site/fieldops/index.html','utf8');for(const id of ['signup','signin','createCompany','addCustomer','addTech','addOrder','addFin','addQuote','quoteOrder','exportBackup','exportOrders','refresh'])if(!h.includes('id=\\\"'+id+'\\\"'))throw Error('Missing FieldOps control: '+id);if(!h.includes('data-print-quote'))throw Error('Quote print workflow missing');if(!h.includes('fieldops-')||!h.includes('ZOZ-FieldOps-Company-Export'))throw Error('Company export format missing');const scripts=[...h.matchAll(/<script>([\\s\\S]*?)<\\/script>/g)];if(!scripts.length)throw Error('FieldOps inline application script missing');fs.writeFileSync('/tmp/fieldops-inline.js',scripts[scripts.length-1][1]);const sw=fs.readFileSync('_site/fieldops/sw.js','utf8');if(!sw.includes('fieldops-v6'))throw Error('Expected FieldOps cache version missing');"
           node --check /tmp/fieldops-inline.js
+          mkdir -p _site/zoz-home
+          cp -a zoz-home/. _site/zoz-home/
+          test -s _site/zoz-home/index.html
+          test -s _site/zoz-home/manifest.webmanifest
+          test -s _site/zoz-home/icon.svg
+          node -e "JSON.parse(require('fs').readFileSync('_site/zoz-home/manifest.webmanifest','utf8'))"
+          grep -q "مركز واحد" _site/zoz-home/index.html
           touch _site/.nojekyll
           mkdir -p _site/production
           cp studio/index.html studio/style.css _site/production/
@@ -118,6 +123,12 @@ jobs:
           grep -q "sb_publishable_" /tmp/fieldops-live-config.js
           ! grep -Eiq "service_role|sb_secret_" /tmp/fieldops-live-config.js
           echo "FieldOps live Pages route and public Supabase config verified."
+          curl --fail --silent --show-error --retry 8 --retry-delay 10 --retry-all-errors "${base}/zoz-home/" -o /tmp/zoz-home-live.html
+          grep -q "مركز واحد" /tmp/zoz-home-live.html
+          curl --fail --silent --show-error "${base}/zoz-home/manifest.webmanifest" -o /tmp/zoz-home-live.webmanifest
+          node -e "JSON.parse(require('fs').readFileSync('/tmp/zoz-home-live.webmanifest','utf8'))"
+          curl --fail --silent --show-error -o /dev/null "${base}/zoz-home/icon.svg"
+          echo "ZOZ home single-entry page verified live."
           curl --fail --silent --show-error "${base}/customer-portal.html" -o /tmp/customer-portal-live.html
           grep -q "مِحور | MEHWAR" /tmp/customer-portal-live.html
           ! grep -Eiq "ZOZ Pro|ZOZ Group" /tmp/customer-portal-live.html
