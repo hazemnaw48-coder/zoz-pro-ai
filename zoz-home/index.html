@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0b1421">
-<title>ZOZ — مركز واحد</title>
+<title>ZOZ | مركز واحد</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
@@ -112,6 +112,7 @@ body.preview .banner{display:block}
     <div class="mark"><b>ZOZ</b><span>مركز واحد</span></div>
     <div class="top-spacer"></div>
     <div class="pill" id="checked">الحالة: غير موصولة</div>
+    <button class="switch" id="recheck" type="button">افحص تاني</button>
   </div>
   <div class="wrap">
     <nav class="areas" id="areas" aria-label="المناطق"></nav>
@@ -127,7 +128,7 @@ body.preview .banner{display:block}
     <button class="switch" id="previewBtn" aria-pressed="false" type="button">معاينة الحالات</button>
   </div>
 
-  <p class="note"><i class="dot"></i><span id="statusNote">الحالة لسه مش موصولة بمصدر حقيقي، فكل الكروت مكتوب عليها «غير مفحوص». مفيش رقم أو حالة مخترعة.</span></p>
+  <p class="note"><i class="dot"></i><span id="statusNote">الحالة بتتفحص من المتصفح عند كل فتح، بمهلة ٤ ثواني. «يعمل» معناها رد 2xx اتقرأ فعلًا. «متوقف مؤقتًا» معناها مفيش رد أو رد بكود خطأ. ولو المتصفح مش قادر يقرأ الحالة، الكارت بيفضل «غير مفحوص».</span></p>
   <div class="banner">وضع المعاينة: الحالات اللي تحت <b>مش حقيقية</b>، دي بس لمعاينة شكل القسم لما يتوقف. اقفل المعاينة ترجع للحالة الفعلية.</div>
 
   <div id="sections"></div>
@@ -184,7 +185,7 @@ const SURFACES = [
   {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:GH+'software-factory.html', host:'GitHub', auth:'دخول المالك'},
   {id:'fieldops', area:'products', name:'ZOZ FieldOps', desc:'إدارة شركات الخدمات الميدانية. منتج مستقل.', url:GH+'fieldops/', host:'GitHub', auth:'بدون'},
   {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. النهاردة بتقول «Codex offline» و«Not deployed».', url:'https://zoz-pro-ai-ruddy.vercel.app/', host:'Vercel', auth:'توكن تحكم'},
-  {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:'', host:'GitHub', auth:'بدون', off:'الصفحة تحوّل إلى دالة غير منشورة (zoz-external-tool-console)، فالرابط ينتهي بصفحة خطأ. الرابط معطّل حتى قرار إعادة التوجيه أو الحذف.'},
+  {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:GH+'tool-credentials.html', host:'GitHub', auth:'بدون'},
   {id:'legal', area:'products', name:'الخصوصية والشروط', desc:'الصفحات القانونية للمركز.', url:GH+'privacy-policy.html', host:'GitHub', auth:'بدون'}
 ];
 </script>
@@ -194,7 +195,7 @@ const STATUS = {};          // id -> {state, reason, lastOk, retry}
 const DEMO = {
   center:{state:'paused', reason:'الدخول بيرفض على هذه الصفحة', lastOk:'اليوم ٤:٤٠ م', retry:'٤:٥٥ م'},
   appcontrol:{state:'paused', reason:'الكوتة اليومية خلصت على المزوّد', lastOk:'أمبارح ١١:٢٠ م', retry:'بكرة ٩:٠٠ ص'},
-  vercel:{state:'off', reason:'لوحة قديمة، مش مربوطة', lastOk:'—', retry:'—'}
+  vercel:{state:'off', reason:'لوحة قديمة، مش مربوطة', lastOk:'-', retry:'-'}
 };
 
 const $ = (s)=>document.querySelector(s);
@@ -214,24 +215,20 @@ function stateLine(id){
   if(k==='paused' || k==='off'){
     const bits = [];
     if(s.reason) bits.push(esc(s.reason));
-    if(k==='paused' && s.lastOk && s.lastOk!=='—') bits.push('<span>آخر نجاح '+esc(s.lastOk)+'</span>');
-    if(k==='paused' && s.retry && s.retry!=='—') bits.push('<span>إعادة المحاولة '+esc(s.retry)+'</span>');
+    if(k==='paused' && s.lastOk && s.lastOk!=='-') bits.push('<span>آخر نجاح '+esc(s.lastOk)+'</span>');
+    if(k==='paused' && s.retry && s.retry!=='-') bits.push('<span>إعادة المحاولة '+esc(s.retry)+'</span>');
     if(bits.length) html += '<div class="why">'+bits.join(' · ')+'</div>';
   }
   return html;
 }
 function cardHTML(s){
-  const k = s.off ? 'off' : (st(s.id).state || 'unchecked');
+  const k = st(s.id).state || 'unchecked';
   return '<article class="card" data-state="'+k+'" id="card-'+s.id+'">'
     + '<h3>'+esc(s.name)+'</h3>'
     + '<p>'+esc(s.desc)+'</p>'
-    + (s.off
-        ? '<div class="state"><i class="dot off"></i><b>'+LABEL.off+'</b></div><div class="why">'+esc(s.off)+'</div>'
-        : stateLine(s.id))
+    + stateLine(s.id)
     + '<div class="meta"><span class="tag">'+esc(s.host)+'</span><span class="tag auth">'+esc(s.auth)+'</span></div>'
-    + (s.off
-        ? '<span class="open" aria-disabled="true" style="opacity:.55;cursor:not-allowed">غير متاح</span>'
-        : '<a class="open" href="'+esc(s.url)+'" target="_blank" rel="noopener">افتح</a>')
+    + '<a class="open" href="'+esc(s.url)+'" target="_blank" rel="noopener">افتح</a>'
     + '</article>';
 }
 function render(){
@@ -258,10 +255,13 @@ function secNote(id){
   return esc(map[id]||'');
 }
 function paint(){
-  document.querySelectorAll('.card').forEach(c=>{
+  document.querySelectorAll('.card').forEach(function(c){
     const id = c.id.replace('card-','');
     c.setAttribute('data-state', st(id).state || 'unchecked');
-    c.querySelector('.state').outerHTML = stateLine(id);
+    const oldWhy = c.querySelector('.why');
+    if(oldWhy) oldWhy.remove();
+    const el = c.querySelector('.state');
+    if(el) el.outerHTML = stateLine(id);
   });
 }
 function navInit(){
@@ -275,19 +275,65 @@ function navInit(){
     if(el) el.scrollIntoView({behavior:'smooth', block:'start'});
   });
 }
+const TIMEOUT_MS = 4000;
+function nowLabel(){
+  const d = new Date();
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2,'0');
+  return toAr(((h%12)||12)) + ':' + toAr(m) + ' ' + (h < 12 ? 'ص' : 'م');
+}
+async function probe(url){
+  const ctl = new AbortController();
+  const timer = setTimeout(function(){ ctl.abort(); }, TIMEOUT_MS);
+  try{
+    const r = await fetch(url, {method:'GET', cache:'no-store', signal:ctl.signal, redirect:'follow'});
+    clearTimeout(timer);
+    if(r.ok) return {state:'ok', code:r.status, reason:''};
+    return {state:'paused', code:r.status, reason:'رد بكود ' + r.status};
+  }catch(e){
+    clearTimeout(timer);
+    if(e && e.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني'};
+  }
+  const ctl2 = new AbortController();
+  const timer2 = setTimeout(function(){ ctl2.abort(); }, TIMEOUT_MS);
+  try{
+    await fetch(url, {mode:'no-cors', cache:'no-store', signal:ctl2.signal});
+    clearTimeout(timer2);
+    return {state:'unchecked', reason:'السيرفر رد، والمتصفح مش مسموح له يقرأ الحالة'};
+  }catch(e2){
+    clearTimeout(timer2);
+    if(e2 && e2.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني'};
+    return {state:'paused', reason:'تعذّر الوصول'};
+  }
+}
+async function checkAll(){
+  const items = SURFACES.slice();
+  let i = 0;
+  $('#checked').textContent = 'بيفحص…';
+  async function lane(){
+    while(i < items.length){
+      const s = items[i++];
+      const r = await probe(s.url);
+      STATUS[s.id] = r;
+      if(document.body.classList.contains('preview')) return;
+      paint();
+    }
+  }
+  await Promise.all([lane(), lane(), lane(), lane(), lane()]);
+  $('#checked').textContent = 'آخر فحص: ' + nowLabel();
+}
 async function loadStatus(){
   try{
     const ctl = new AbortController();
-    const t = setTimeout(()=>ctl.abort(), 2500);
+    const t = setTimeout(function(){ ctl.abort(); }, 2500);
     const r = await fetch('status.json', {cache:'no-store', signal:ctl.signal});
     clearTimeout(t);
     if(!r.ok) throw new Error('no status');
     const j = await r.json();
-    Object.keys(j.surfaces||{}).forEach(id=>{ STATUS[id] = j.surfaces[id]; REAL[id] = j.surfaces[id]; });
+    Object.keys(j.surfaces||{}).forEach(function(id){ STATUS[id] = j.surfaces[id]; REAL[id] = j.surfaces[id]; });
     if(j.checkedAt) $('#checked').textContent = 'آخر فحص: ' + j.checkedAt;
     paint();
   }catch(e){
-    $('#checked').textContent = 'الحالة: غير موصولة';
+    /* مفيش ملف حالة من السيرفر، فبنفحص من المتصفح */
   }
 }
 function previewInit(){
@@ -307,7 +353,8 @@ function previewInit(){
 navInit();
 render();
 previewInit();
-loadStatus();
+loadStatus().then(function(){ checkAll(); });
+$('#recheck').addEventListener('click', function(){ checkAll(); });
 if(new URLSearchParams(location.search).get('preview')==='1'){ $('#previewBtn').click(); }
 </script>
 </body>
