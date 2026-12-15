@@ -819,6 +819,16 @@ async function listManagedChannels(u:any){
  const old=new Map((Array.isArray(legacy)?legacy:[]).map((x:any)=>[String(x.channel_id),x]));
  return json({ok:true,channels:(Array.isArray(rows)?rows:[]).map((ch:any)=>{const c=creds.get(String(ch.channel_id))||old.get(String(ch.channel_id))||null;return {...ch,has_authorization:!!c&&c.status==="active",credential_status:c?.status||"missing",token_expires_at:c?.token_expires_at||null};})});
 }
+async function managedChannelRegister(req:Request,u:any){
+ const b=await req.json().catch(()=>({}));
+ const channelId=String(b.channel_id||"").trim();
+ if(!/^UC[A-Za-z0-9_-]{22}$/.test(channelId))return fail("معرّف القناة غير صالح.",400);
+ const existing=await db("zoz_pro_managed_channels?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(channelId)+"&select=channel_id&limit=1");
+ if(existing?.[0])return json({ok:true,channel_id:channelId,already_registered:true});
+ const name=intakeText(b.display_name,120)||channelId;
+ await db("zoz_pro_managed_channels",{method:"POST",headers:{prefer:"return=minimal"},body:JSON.stringify({owner_id:u.id,channel_id:channelId,channel_title:name,display_name:name,is_active:true,connection_status:"pending",updated_at:new Date().toISOString()})});
+ return json({ok:true,channel_id:channelId,registered:true});
+}
 async function managedChannelConnect(req:Request,u:any){
  const b=await req.json().catch(()=>({})),channelId=String(b.channel_id||"");
  if(!/^UC[A-Za-z0-9_-]{22}$/.test(channelId))return fail("معرّف القناة غير صالح.",400);
@@ -1489,6 +1499,7 @@ Deno.serve(async (req: Request) => {
   if(action==="managed_channel_dashboard")return await managedChannelDashboard(u);
   if(action==="automation_history")return await automationHistory(u);
   if(action==="managed_channel_connect")return await managedChannelConnect(req,u);
+  if(action==="managed_channel_register")return await managedChannelRegister(req,u);
   if(action==="managed_channel_sync")return await managedChannelSync(req,u);
   if(action==="managed_political_news")return await managedPoliticalNews(req,u);
   if(action==="managed_political_news_list")return await managedPoliticalNewsList(req,u);
