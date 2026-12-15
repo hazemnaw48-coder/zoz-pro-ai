@@ -185,7 +185,7 @@ const SURFACES = [
   {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:GH+'software-factory.html', host:'GitHub', auth:'دخول المالك'},
   {id:'fieldops', area:'products', name:'ZOZ FieldOps', desc:'إدارة شركات الخدمات الميدانية. منتج مستقل.', url:GH+'fieldops/', host:'GitHub', auth:'بدون'},
   {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. النهاردة بتقول «Codex offline» و«Not deployed».', url:'https://zoz-pro-ai-ruddy.vercel.app/', host:'Vercel', auth:'توكن تحكم'},
-  {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:GH+'tool-credentials.html', host:'GitHub', auth:'بدون'},
+  {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:'', host:'GitHub', auth:'بدون', off:'الصفحة تحوّل إلى دالة غير منشورة (zoz-external-tool-console)، فالرابط ينتهي بصفحة خطأ. الرابط معطّل حتى قرار إعادة التوجيه أو الحذف.'},
   {id:'legal', area:'products', name:'الخصوصية والشروط', desc:'الصفحات القانونية للمركز.', url:GH+'privacy-policy.html', host:'GitHub', auth:'بدون'}
 ];
 </script>
@@ -222,13 +222,17 @@ function stateLine(id){
   return html;
 }
 function cardHTML(s){
-  const k = st(s.id).state || 'unchecked';
+  const k = s.off ? 'off' : (st(s.id).state || 'unchecked');
   return '<article class="card" data-state="'+k+'" id="card-'+s.id+'">'
     + '<h3>'+esc(s.name)+'</h3>'
     + '<p>'+esc(s.desc)+'</p>'
-    + stateLine(s.id)
+    + (s.off
+        ? '<div class="state"><i class="dot off"></i><b>'+LABEL.off+'</b></div><div class="why">'+esc(s.off)+'</div>'
+        : stateLine(s.id))
     + '<div class="meta"><span class="tag">'+esc(s.host)+'</span><span class="tag auth">'+esc(s.auth)+'</span></div>'
-    + '<a class="open" href="'+esc(s.url)+'" target="_blank" rel="noopener">افتح</a>'
+    + (s.off
+        ? '<span class="open" aria-disabled="true" style="opacity:.55;cursor:not-allowed">غير متاح</span>'
+        : '<a class="open" href="'+esc(s.url)+'" target="_blank" rel="noopener">افتح</a>')
     + '</article>';
 }
 function render(){
