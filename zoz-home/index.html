@@ -223,7 +223,7 @@ function stateLine(id){
 }
 function cardHTML(s){
   const k = s.off ? 'off' : (st(s.id).state || 'unchecked');
-  return '<article class="card" data-state="'+k+'" id="card-'+s.id+'">'
+  return '<article class="card" data-state="'+k+'" id="card-'+s.id+'"'+(s.off ? ' data-fixed="1"' : '')+'>'
     + '<h3>'+esc(s.name)+'</h3>'
     + '<p>'+esc(s.desc)+'</p>'
     + (s.off
@@ -260,6 +260,7 @@ function secNote(id){
 }
 function paint(){
   document.querySelectorAll('.card').forEach(function(c){
+    if(c.hasAttribute('data-fixed')) return;
     const id = c.id.replace('card-','');
     c.setAttribute('data-state', st(id).state || 'unchecked');
     const oldWhy = c.querySelector('.why');
