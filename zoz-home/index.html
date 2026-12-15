@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1421">
+<title>ZOZ — مركز واحد</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+:root{
+  color-scheme:dark;
+  --bg:#0b1421; --bg2:#0e1a2a; --panel:#142235; --panel2:#182a41;
+  --line:#2b3d55; --text:#f2f5f9; --muted:#9fb0c4; --dim:#7d8ea3;
+  --gold:#e8bd72; --green:#6fbf8b; --amber:#e0b050; --red:#d9736b; --grey:#8a97a8;
+  --r:14px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{
+  background:radial-gradient(120% 60% at 50% 0%, #17273c 0, var(--bg) 55%) no-repeat, var(--bg);
+  color:var(--text);
+  font:16px/1.6 system-ui,-apple-system,"Segoe UI",Tahoma,Arial,sans-serif;
+  -webkit-text-size-adjust:100%;
+  padding-bottom:32px;
+}
+a{color:inherit;text-decoration:none}
+.wrap{max-width:1000px;margin:0 auto;padding:0 16px}
+header.top{
+  position:sticky;top:0;z-index:20;
+  background:rgba(11,20,33,.92);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.top-in{display:flex;align-items:center;gap:12px;padding-top:10px;padding-bottom:10px}
+.mark{display:flex;align-items:baseline;gap:8px}
+.mark b{font-size:22px;letter-spacing:.14em;color:var(--gold)}
+.mark span{font-size:12px;color:var(--dim)}
+.top-spacer{flex:1}
+.pill{
+  display:inline-flex;align-items:center;gap:6px;
+  border:1px solid var(--line);border-radius:999px;
+  padding:5px 10px;font-size:12px;color:var(--muted);white-space:nowrap;
+}
+nav.areas{
+  display:flex;gap:8px;overflow-x:auto;padding:8px 0 12px;
+  scrollbar-width:none;-webkit-overflow-scrolling:touch;
+}
+nav.areas::-webkit-scrollbar{display:none}
+nav.areas button{
+  flex:0 0 auto;min-height:40px;padding:0 14px;border-radius:999px;
+  border:1px solid var(--line);background:var(--panel);color:var(--muted);
+  font:inherit;font-size:14px;cursor:pointer;
+}
+nav.areas button[aria-current="true"]{background:var(--gold);border-color:var(--gold);color:#1a1206;font-weight:600}
+.legend{
+  display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;
+  margin:14px 0 4px;padding:12px 14px;border:1px solid var(--line);
+  border-radius:var(--r);background:var(--bg2);
+}
+.legend .item{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.legend .grow{flex:1}
+.switch{
+  min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);
+  background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer;
+}
+.switch[aria-pressed="true"]{background:var(--panel2);color:var(--text);border-color:var(--gold)}
+.note{
+  margin:10px 0 0;font-size:13px;color:var(--dim);
+  display:flex;gap:8px;align-items:flex-start;
+}
+.dot{width:9px;height:9px;border-radius:50%;flex:0 0 auto;margin-top:6px;background:var(--grey)}
+.dot.ok{background:var(--green)} .dot.paused{background:var(--amber)} .dot.off{background:var(--grey)}
+h2.sec{font-size:19px;margin:30px 0 4px;display:flex;align-items:center;gap:10px}
+h2.sec small{font-weight:400;font-size:12px;color:var(--dim)}
+.sec-note{margin:0 0 14px;font-size:13px;color:var(--dim)}
+.grid{display:grid;grid-template-columns:1fr;gap:12px}
+@media(min-width:700px){.grid{grid-template-columns:1fr 1fr}}
+@media(min-width:1000px){.grid{grid-template-columns:1fr 1fr 1fr}}
+.card{
+  border:1px solid var(--line);border-radius:var(--r);background:var(--panel);
+  padding:14px;display:flex;flex-direction:column;gap:8px;min-height:150px;
+}
+.card[data-state="paused"]{border-color:#6b5526;background:linear-gradient(180deg,#1d2433,var(--panel))}
+.card[data-state="off"]{opacity:.72}
+.card h3{margin:0;font-size:16px;line-height:1.35}
+.card p{margin:0;font-size:13.5px;color:var(--muted)}
+.meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:auto}
+.tag{font-size:11.5px;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:2px 7px}
+.tag.auth{color:#c9d6e6}
+.state{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
+.state b{font-weight:600}
+.card .why{font-size:12.5px;color:var(--amber);line-height:1.5}
+.card .why span{color:var(--dim)}
+.open{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-height:44px;border-radius:10px;border:1px solid var(--line);
+  background:var(--panel2);color:var(--text);font-size:14px;font-weight:600;
+}
+.open:hover{border-color:var(--gold)}
+footer{margin-top:34px;padding-top:16px;border-top:1px solid var(--line);font-size:12.5px;color:var(--dim);line-height:1.7}
+footer b{color:var(--muted);font-weight:600}
+.banner{
+  margin:16px 0 0;padding:10px 12px;border-radius:10px;font-size:13px;
+  border:1px dashed #6b5526;color:#e8cf9a;background:#1b1c22;display:none;
+}
+body.preview .banner{display:block}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-in">
+    <div class="mark"><b>ZOZ</b><span>مركز واحد</span></div>
+    <div class="top-spacer"></div>
+    <div class="pill" id="checked">الحالة: غير موصولة</div>
+  </div>
+  <div class="wrap">
+    <nav class="areas" id="areas" aria-label="المناطق"></nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="legend">
+    <div class="item"><i class="dot ok"></i>يعمل</div>
+    <div class="item"><i class="dot paused"></i>متوقف مؤقتًا، بسبب مسمّى</div>
+    <div class="item"><i class="dot off"></i>غير متاح</div>
+    <div class="grow"></div>
+    <button class="switch" id="previewBtn" aria-pressed="false" type="button">معاينة الحالات</button>
+  </div>
+
+  <p class="note"><i class="dot"></i><span id="statusNote">الحالة لسه مش موصولة بمصدر حقيقي، فكل الكروت مكتوب عليها «غير مفحوص». مفيش رقم أو حالة مخترعة.</span></p>
+  <div class="banner">وضع المعاينة: الحالات اللي تحت <b>مش حقيقية</b>، دي بس لمعاينة شكل القسم لما يتوقف. اقفل المعاينة ترجع للحالة الفعلية.</div>
+
+  <div id="sections"></div>
+
+  <footer>
+    <b>قاعدة التعطّل الجزئي:</b> أي أداة أو كوتة تقع، القسم بتاعها بس هو اللي يتوقف، ويتكتب السبب ووقت آخر نجاح وموعد إعادة المحاولة. باقي الأقسام تفضل شغالة، والصفحة نفسها تفتح دايمًا.
+    <br>
+    <b>الروابط المباشرة شغالة زي ما هي:</b> الصفحة دي مدخل، مش بديل. لو حصل عطل فيها، كل سطح ليه رابطه المباشر.
+    <br>
+    نسخة المرحلة ١ · ١٥ ديسمبر ٢٠٢٦ · مش منشورة
+  </footer>
+</main>
+<script>
+const AREAS = [
+  {id:'channels',  label:'القنوات والتحليلات'},
+  {id:'production',label:'الإنتاج'},
+  {id:'publish',   label:'النشر والتوزيع'},
+  {id:'devices',   label:'الأجهزة والتطبيقات'},
+  {id:'ops',       label:'الوكيل والتشغيل'},
+  {id:'products',  label:'منتجات ولوحات قديمة'}
+];
+
+const GH = 'https://hazemnaw48-coder.github.io/zoz-pro-ai/';
+const CENTER = 'https://zoz-pro-ai.elzozhazem379.workers.dev/channel-control';
+
+const SURFACES = [
+  {id:'center', area:'channels', name:'مركز التحليل والقنوات', desc:'القنوات، التحليلات، الفيديوهات، الرفع، التقويم، والوكلاء. الصفحة الرئيسية.', url:CENTER, host:'worker', auth:'دخول المالك'},
+  {id:'center-gh', area:'channels', name:'نفس المركز على GitHub', desc:'نفس الصفحة بالظبط على أصل تاني. جلسة مستقلة عن الـworker.', url:GH+'channel-control.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'perf', area:'channels', name:'لوحة أداء القنوات', desc:'مؤشرات ومقاطع وتوصيات لكل قناة، ومزامنة خلفية كل ٤ ساعات.', url:GH+'dashboard.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'ytmanager', area:'channels', name:'إدارة يوتيوب', desc:'أدوات إدارة القناة من صفحة مستقلة.', url:GH+'youtube-manager.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'ytanalytics', area:'channels', name:'تحليلات يوتيوب (قديمة)', desc:'صفحة مستقلة انتهت مهمتها بعد ربط القنوات من المركز.', url:GH+'youtube-analytics.html', host:'GitHub', auth:'بدون'},
+
+  {id:'prodcenter', area:'production', name:'مركز الإنتاج', desc:'إنشاء محتوى، ربط القنوات، والتفويض المباشر.', url:GH+'production-center.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'workbench', area:'production', name:'ورشة إنتاج الفيديو', desc:'الحزمة الواردة، بطاقة التنفيذ، ومهام الإنتاج المحفوظة.', url:GH+'production-workbench.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'studio', area:'production', name:'استوديو Active Pro', desc:'مركز الإنتاج والتحكم المستقل.', url:GH+'studio.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'proof', area:'production', name:'استوديو المحاكاة', desc:'إثبات TikTok تجريبي.', url:GH+'proof-studio.html', host:'GitHub', auth:'بدون'},
+
+  {id:'tiktok', area:'publish', name:'TikTok', desc:'ربط الحسابات، التحليلات، والرفع لصندوق الوارد. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
+  {id:'kdp', area:'publish', name:'كتب Amazon KDP', desc:'الرف والمبيعات واستيراد تقارير KDP. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
+  {id:'ads', area:'publish', name:'استوديو الإعلانات', desc:'تصميم إعلانات بطبقات قابلة للتعديل وتصدير المقاسات. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
+  {id:'canva', area:'publish', name:'ربط Canva', desc:'حسابات Canva وتوليد الصور للإعلانات.', url:GH+'canva-connect-v2.html', host:'GitHub', auth:'دخول المالك'},
+
+  {id:'appcontrol', area:'devices', name:'App Control', desc:'الأجهزة، المهام، التقارير، والكرون. لوحة الهاتف التنفيذي.', url:'https://zoz-appcontrol-d1.elzozhazem379.workers.dev/panel', host:'worker', auth:'رمز وصول'},
+  {id:'appcontrol-gh', area:'devices', name:'مركز التحكم بالتطبيقات', desc:'هوية التطبيقات، القدرات، وسجل الأوامر.', url:GH+'app-control.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'appfactory', area:'devices', name:'مصنع التطبيقات', desc:'محفظة التطبيقات وطلب تطبيق جديد.', url:GH+'android-app-factory.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'pairing', area:'devices', name:'اقتران الهاتف', desc:'رمز اقتران مؤقت لتطبيق ZOZ Flow Bridge. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
+
+  {id:'agent', area:'ops', name:'الوكيل التنفيذي', desc:'تحليل القناة، مسودات المحتوى، وسجل التشغيل.', url:GH+'agent-control.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'office', area:'ops', name:'مكتب الشركة الذكي', desc:'مساعد التشغيل، الذاكرة الدائمة، وإسناد المهام.', url:GH+'company-office.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'whatsapp', area:'ops', name:'مركز واتساب الشركة', desc:'قناة ZOZ Business، المحادثات، وصندوق الإرسال.', url:GH+'whatsapp-center.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'intel', area:'ops', name:'Intelligence', desc:'بحث وتشخيص وتحويل النتيجة لمهمة.', url:GH+'intelligence.html', host:'GitHub', auth:'دخول المالك'},
+
+  {id:'mehwar', area:'products', name:'MEHWAR', desc:'منصة تشغيل وإدارة الأعمال. منتج مستقل.', url:GH+'customer-portal.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:GH+'software-factory.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'fieldops', area:'products', name:'ZOZ FieldOps', desc:'إدارة شركات الخدمات الميدانية. منتج مستقل.', url:GH+'fieldops/', host:'GitHub', auth:'بدون'},
+  {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. النهاردة بتقول «Codex offline» و«Not deployed».', url:'https://zoz-pro-ai-ruddy.vercel.app/', host:'Vercel', auth:'توكن تحكم'},
+  {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:GH+'tool-credentials.html', host:'GitHub', auth:'بدون'},
+  {id:'legal', area:'products', name:'الخصوصية والشروط', desc:'الصفحات القانونية للمركز.', url:GH+'privacy-policy.html', host:'GitHub', auth:'بدون'}
+];
+</script>
+<script>
+const LABEL = {unchecked:'غير مفحوص', ok:'يعمل', paused:'متوقف مؤقتًا', off:'غير متاح'};
+const STATUS = {};          // id -> {state, reason, lastOk, retry}
+const DEMO = {
+  center:{state:'paused', reason:'الدخول بيرفض على هذه الصفحة', lastOk:'اليوم ٤:٤٠ م', retry:'٤:٥٥ م'},
+  appcontrol:{state:'paused', reason:'الكوتة اليومية خلصت على المزوّد', lastOk:'أمبارح ١١:٢٠ م', retry:'بكرة ٩:٠٠ ص'},
+  vercel:{state:'off', reason:'لوحة قديمة، مش مربوطة', lastOk:'—', retry:'—'}
+};
+
+const $ = (s)=>document.querySelector(s);
+const toAr = (n)=>String(n).replace(/[0-9]/g, d=>'٠١٢٣٤٥٦٧٨٩'[d]);
+const REAL = {};
+const esc = (s)=>String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function st(id){
+  const s = STATUS[id] || {state:'unchecked'};
+  return s;
+}
+function stateLine(id){
+  const s = st(id);
+  const k = s.state || 'unchecked';
+  const dot = k==='ok'?'ok':(k==='paused'?'paused':'off');
+  let html = '<div class="state"><i class="dot '+dot+'"></i><b>'+LABEL[k]+'</b></div>';
+  if(k==='paused' || k==='off'){
+    const bits = [];
+    if(s.reason) bits.push(esc(s.reason));
+    if(k==='paused' && s.lastOk && s.lastOk!=='—') bits.push('<span>آخر نجاح '+esc(s.lastOk)+'</span>');
+    if(k==='paused' && s.retry && s.retry!=='—') bits.push('<span>إعادة المحاولة '+esc(s.retry)+'</span>');
+    if(bits.length) html += '<div class="why">'+bits.join(' · ')+'</div>';
+  }
+  return html;
+}
+function cardHTML(s){
+  const k = st(s.id).state || 'unchecked';
+  return '<article class="card" data-state="'+k+'" id="card-'+s.id+'">'
+    + '<h3>'+esc(s.name)+'</h3>'
+    + '<p>'+esc(s.desc)+'</p>'
+    + stateLine(s.id)
+    + '<div class="meta"><span class="tag">'+esc(s.host)+'</span><span class="tag auth">'+esc(s.auth)+'</span></div>'
+    + '<a class="open" href="'+esc(s.url)+'" target="_blank" rel="noopener">افتح</a>'
+    + '</article>';
+}
+function render(){
+  const host = $('#sections');
+  host.innerHTML = AREAS.map(a=>{
+    const items = SURFACES.filter(s=>s.area===a.id);
+    if(!items.length) return '';
+    return '<section id="sec-'+a.id+'">'
+      + '<h2 class="sec">'+esc(a.label)+' <small>'+toAr(items.length)+(items.length===1?' سطح':' أسطح')+'</small></h2>'
+      + '<p class="sec-note">'+secNote(a.id)+'</p>'
+      + '<div class="grid">'+items.map(cardHTML).join('')+'</div>'
+      + '</section>';
+  }).join('');
+}
+function secNote(id){
+  const map = {
+    channels:'كل حاجة عن القنوات والأرقام. المصدر الأساسي هو المركز.',
+    production:'من الفكرة للسكربت للملف النهائي. مفيش نشر تلقائي من هنا.',
+    publish:'الرفع والنشر بموافقتك. أي ربط من هنا بيخص قناة واحدة.',
+    devices:'الموبايل والتطبيقات. لو الجهاز فصل، القسم ده بس هو اللي يتأثر.',
+    ops:'الوكلاء والتشغيل اليومي.',
+    products:'منتجات مستقلة ولوحات قديمة. مش شرط تفضل مفتوحة.'
+  };
+  return esc(map[id]||'');
+}
+function paint(){
+  document.querySelectorAll('.card').forEach(c=>{
+    const id = c.id.replace('card-','');
+    c.setAttribute('data-state', st(id).state || 'unchecked');
+    c.querySelector('.state').outerHTML = stateLine(id);
+  });
+}
+function navInit(){
+  const nav = $('#areas');
+  nav.innerHTML = AREAS.map((a,i)=>'<button type="button" data-target="sec-'+a.id+'" aria-current="'+(i===0)+'">'+esc(a.label)+'</button>').join('');
+  nav.addEventListener('click', e=>{
+    const b = e.target.closest('button'); if(!b) return;
+    nav.querySelectorAll('button').forEach(x=>x.setAttribute('aria-current','false'));
+    b.setAttribute('aria-current','true');
+    const el = document.getElementById(b.dataset.target);
+    if(el) el.scrollIntoView({behavior:'smooth', block:'start'});
+  });
+}
+async function loadStatus(){
+  try{
+    const ctl = new AbortController();
+    const t = setTimeout(()=>ctl.abort(), 2500);
+    const r = await fetch('status.json', {cache:'no-store', signal:ctl.signal});
+    clearTimeout(t);
+    if(!r.ok) throw new Error('no status');
+    const j = await r.json();
+    Object.keys(j.surfaces||{}).forEach(id=>{ STATUS[id] = j.surfaces[id]; REAL[id] = j.surfaces[id]; });
+    if(j.checkedAt) $('#checked').textContent = 'آخر فحص: ' + j.checkedAt;
+    paint();
+  }catch(e){
+    $('#checked').textContent = 'الحالة: غير موصولة';
+  }
+}
+function previewInit(){
+  const btn = $('#previewBtn');
+  btn.addEventListener('click', ()=>{
+    const on = btn.getAttribute('aria-pressed')!=='true';
+    btn.setAttribute('aria-pressed', String(on));
+    document.body.classList.toggle('preview', on);
+    Object.keys(STATUS).forEach(k=>delete STATUS[k]);
+    if(on){ Object.assign(STATUS, DEMO); } else { Object.assign(STATUS, REAL); }
+    paint();
+    $('#statusNote').textContent = on
+      ? 'وضع المعاينة شغال. الحالات اللي تحت مش حقيقية.'
+      : 'الحالة لسه مش موصولة بمصدر حقيقي، فكل الكروت مكتوب عليها «غير مفحوص». مفيش رقم أو حالة مخترعة.';
+  });
+}
+navInit();
+render();
+previewInit();
+loadStatus();
+if(new URLSearchParams(location.search).get('preview')==='1'){ $('#previewBtn').click(); }
+</script>
+</body>
+</html>
