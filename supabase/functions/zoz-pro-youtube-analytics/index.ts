@@ -1444,11 +1444,10 @@ async function runAutopilot(req: Request) {
           const cal=await call("managed_channel_calendar_generate",{channel_id:cid});
           calendar={created:Boolean(cal.created),count:Array.isArray(cal.calendar)?cal.calendar.length:0};
         }
-        let news:any={checked:false,new_count:0};
-        if(cid===POLITICAL_CHANNEL_ID && !String(managed.niche||"").includes("وجهة القناة قيد التحقق")){
-          const found=await call("managed_political_news",{channel_id:cid});
-          news={checked:true,new_count:Number(found.saved_new_count||0),feeds:found.feed_status||[]};
-        }
+        // Political news discovery is disabled by owner order (2026-12-15). Autopilot must never
+        // fetch, store or forward political news items; the manual action stays available only
+        // through an explicit owner request.
+        const news:any={checked:false,new_count:0,disabled:true};
         let draft:any={created:false,reason:"not-needed"};
         if(cid===CHANNEL_ID){const recent=await db("zoz_pro_content_scripts?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&created_at=gte."+encodeURIComponent(new Date(Date.now()-20*3600000).toISOString())+"&select=id,title&order=created_at.desc&limit=1");if(!Array.isArray(recent)||!recent.length){const until=new Date(Date.now()+86400000).toISOString().slice(0,10);const calRows=await db("zoz_pro_content_calendar?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&status=eq.draft&planned_date=lte."+encodeURIComponent(until)+"&select=id,working_title&order=planned_date.asc,sequence_no.asc&limit=1");if(Array.isArray(calRows)&&calRows[0]){const made=await call("studio_generate",{channel_id:cid,topic:calRows[0].working_title,calendar_id:calRows[0].id,mode:"short",duration_seconds:45});draft={created:true,title:made.script&&made.script.title||calRows[0].working_title,script_engine:made.script_engine||made.method||"template"};}else draft={created:false,reason:"no upcoming draft calendar item"};}else draft={created:false,reason:"recent draft exists",title:recent[0].title};}
         if(cid===FEKRA_CHANNEL_ID){const recent=await db("zoz_pro_content_scripts?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&created_at=gte."+encodeURIComponent(new Date(Date.now()-20*3600000).toISOString())+"&select=id,title,generation_method&order=created_at.desc&limit=1");if(!Array.isArray(recent)||!recent.length){const calRows=await db("zoz_pro_managed_channel_content_calendar?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&select=working_title&status=eq.draft&order=planned_date.asc&limit=1");const topic=String(calRows&&calRows[0]&&calRows[0].working_title||"اختبار عملي لأداة ذكاء اصطناعي مفيدة");const made=await call("studio_generate",{channel_id:cid,topic,mode:"short",duration_seconds:45});draft={created:true,title:made.script&&made.script.title||topic,script_engine:made.script_engine||made.script&&made.script.generation_method||"template"};}else draft={created:false,reason:"recent draft exists",title:recent[0].title};}
