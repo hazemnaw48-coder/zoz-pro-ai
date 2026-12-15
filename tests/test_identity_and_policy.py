@@ -35,7 +35,7 @@ required = [
     ("Gemini fallback named", "Google Gemini"),
     ("analytics baseline listed", "analytics baseline"),
     ("tokens excluded", "OAuth access tokens, refresh tokens, the Google client secret and API keys"),
-    ("retention stated", "kept until the owner disconnects the channel"),
+    ("retention stated", "remain in the application database until the operator deletes them"),
     ("no 'local only' claim", "locally"),
 ]
 for name, needle in required:
