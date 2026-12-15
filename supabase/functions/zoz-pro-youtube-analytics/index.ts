@@ -98,7 +98,7 @@ async function connect(u: any) {
     prompt: "consent",
     state,
   });
-  return json({ ok: true, authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString(), redirect_uri: CALLBACK_URL, channel_id_expected: CHANNEL_ID, scopes: ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"] });
+  return json({ ok: true, authorization_url: "https://accounts.google.com/o/oauth2/v2/auth?" + p.toString(), redirect_uri: CALLBACK_URL, channel_id_expected: CHANNEL_ID, scopes: ["https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly", "https://www.googleapis.com/auth/youtube.force-ssl"] });
 }
 async function refreshAccessToken(saved: any) {
   const expiresAt = Date.parse(String(saved.token_expires_at || ""));
