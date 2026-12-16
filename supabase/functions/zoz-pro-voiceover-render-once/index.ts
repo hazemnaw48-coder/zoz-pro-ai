@@ -5,6 +5,7 @@ const BUCKET = "zoz-pro-intake";
 const PATH = "public-preview/egyptian-blue-30s-voiceover.wav";
 const SCRIPT = "تفتكر اللون الأزرق اللي بنشوفه على آثار مصر القديمة كان لازورد مطحون؟ مش دايمًا! المصري القديم ابتكر صبغة اسمها الأزرق المصري، ودي من أقدم الأصباغ الصناعية المعروفة. كانوا بيخلطوا الرمل الغني بالسيليكا مع مصدر للنحاس ومواد قلوية، وبعد التسخين في أفران مخصوصة بيتكوّن اللون الأزرق المميز. استخدموه في الخرز والتماثيل والزخارف. يعني اللون ده مش مجرد زينة؛ ده دليل على معرفة المصري القديم بالكيمياء والحرف من آلاف السنين!";
 const KEYS = [Deno.env.get("GEMINI_API_KEY")||"",Deno.env.get("GEMINI_API_KEY_ZOZ_NOW")||"",Deno.env.get("GEMINI_API_KEY_ZOZ_MANAGER")||"",Deno.env.get("GEMINI_API_KEY_ZOZ_HAZEM")||""];
+const ALLOWED_ACTION="render_once";
 const PUBLISHABLE_KEY=Deno.env.get("SUPABASE_PUBLISHABLE_KEY")||Deno.env.get("SUPABASE_ANON_KEY")||"";
 const OWNER_EMAIL="hazemnaw48@gmail.com";
 // Authentication runs before any provider call, storage read or signed URL.
@@ -32,6 +33,11 @@ Deno.serve(async(req:Request)=>{
  if(req.method!=="POST")return json({ok:false,error:"POST only"},405);
  if(!BASE||!SERVICE)return json({ok:false,error:"server configuration unavailable"},503);
  if(!await authorize(req))return json({ok:false,error:"Owner session or internal scheduler credential required."},401);
+ const requestUrl=new URL(req.url);
+ if(!requestUrl.pathname.replace(/\/+$/,"").endsWith("/zoz-pro-voiceover-render-once"))return json({ok:false,error:"Unknown route."},404);
+ const requestedBody=await req.json().catch(()=>null);
+ const requestedAction=requestedBody&&typeof requestedBody==="object"&&typeof requestedBody.action==="string"?requestedBody.action:ALLOWED_ACTION;
+ if(requestedAction!==ALLOWED_ACTION)return json({ok:false,error:"Unsupported action."},400);
  try{
   const p=PATH.split("/").map(encodeURIComponent).join("/");
   const head=await fetch(BASE+"/storage/v1/object/"+BUCKET+"/"+p,{method:"HEAD",headers:{apikey:SERVICE,authorization:SERVICE.startsWith("sb_secret_")?"":"Bearer "+SERVICE}});
