@@ -819,6 +819,16 @@ async function listManagedChannels(u:any){
  const old=new Map((Array.isArray(legacy)?legacy:[]).map((x:any)=>[String(x.channel_id),x]));
  return json({ok:true,channels:(Array.isArray(rows)?rows:[]).map((ch:any)=>{const c=creds.get(String(ch.channel_id))||old.get(String(ch.channel_id))||null;return {...ch,has_authorization:!!c&&c.status==="active",credential_status:c?.status||"missing",token_expires_at:c?.token_expires_at||null};})});
 }
+async function managedChannelRegister(req:Request,u:any){
+ const b=await req.json().catch(()=>({}));
+ const channelId=String(b.channel_id||"").trim();
+ if(!/^UC[A-Za-z0-9_-]{22}$/.test(channelId))return fail("معرّف القناة غير صالح.",400);
+ const existing=await db("zoz_pro_managed_channels?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(channelId)+"&select=channel_id&limit=1");
+ if(existing?.[0])return json({ok:true,channel_id:channelId,already_registered:true});
+ const name=intakeText(b.display_name,120)||channelId;
+ await db("zoz_pro_managed_channels",{method:"POST",headers:{prefer:"return=minimal"},body:JSON.stringify({owner_id:u.id,channel_id:channelId,channel_title:name,display_name:name,is_active:true,connection_status:"pending",updated_at:new Date().toISOString()})});
+ return json({ok:true,channel_id:channelId,registered:true});
+}
 async function managedChannelConnect(req:Request,u:any){
  const b=await req.json().catch(()=>({})),channelId=String(b.channel_id||"");
  if(!/^UC[A-Za-z0-9_-]{22}$/.test(channelId))return fail("معرّف القناة غير صالح.",400);
@@ -1444,11 +1454,10 @@ async function runAutopilot(req: Request) {
           const cal=await call("managed_channel_calendar_generate",{channel_id:cid});
           calendar={created:Boolean(cal.created),count:Array.isArray(cal.calendar)?cal.calendar.length:0};
         }
-        let news:any={checked:false,new_count:0};
-        if(cid===POLITICAL_CHANNEL_ID && !String(managed.niche||"").includes("وجهة القناة قيد التحقق")){
-          const found=await call("managed_political_news",{channel_id:cid});
-          news={checked:true,new_count:Number(found.saved_new_count||0),feeds:found.feed_status||[]};
-        }
+        // Political news discovery is disabled by owner order (2026-12-15). Autopilot must never
+        // fetch, store or forward political news items; the manual action stays available only
+        // through an explicit owner request.
+        const news:any={checked:false,new_count:0,disabled:true};
         let draft:any={created:false,reason:"not-needed"};
         if(cid===CHANNEL_ID){const recent=await db("zoz_pro_content_scripts?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&created_at=gte."+encodeURIComponent(new Date(Date.now()-20*3600000).toISOString())+"&select=id,title&order=created_at.desc&limit=1");if(!Array.isArray(recent)||!recent.length){const until=new Date(Date.now()+86400000).toISOString().slice(0,10);const calRows=await db("zoz_pro_content_calendar?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&status=eq.draft&planned_date=lte."+encodeURIComponent(until)+"&select=id,working_title&order=planned_date.asc,sequence_no.asc&limit=1");if(Array.isArray(calRows)&&calRows[0]){const made=await call("studio_generate",{channel_id:cid,topic:calRows[0].working_title,calendar_id:calRows[0].id,mode:"short",duration_seconds:45});draft={created:true,title:made.script&&made.script.title||calRows[0].working_title,script_engine:made.script_engine||made.method||"template"};}else draft={created:false,reason:"no upcoming draft calendar item"};}else draft={created:false,reason:"recent draft exists",title:recent[0].title};}
         if(cid===FEKRA_CHANNEL_ID){const recent=await db("zoz_pro_content_scripts?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&created_at=gte."+encodeURIComponent(new Date(Date.now()-20*3600000).toISOString())+"&select=id,title,generation_method&order=created_at.desc&limit=1");if(!Array.isArray(recent)||!recent.length){const calRows=await db("zoz_pro_managed_channel_content_calendar?owner_id=eq."+encodeURIComponent(u.id)+"&channel_id=eq."+encodeURIComponent(cid)+"&select=working_title&status=eq.draft&order=planned_date.asc&limit=1");const topic=String(calRows&&calRows[0]&&calRows[0].working_title||"اختبار عملي لأداة ذكاء اصطناعي مفيدة");const made=await call("studio_generate",{channel_id:cid,topic,mode:"short",duration_seconds:45});draft={created:true,title:made.script&&made.script.title||topic,script_engine:made.script_engine||made.script&&made.script.generation_method||"template"};}else draft={created:false,reason:"recent draft exists",title:recent[0].title};}
@@ -1489,6 +1498,7 @@ Deno.serve(async (req: Request) => {
   if(action==="managed_channel_dashboard")return await managedChannelDashboard(u);
   if(action==="automation_history")return await automationHistory(u);
   if(action==="managed_channel_connect")return await managedChannelConnect(req,u);
+  if(action==="managed_channel_register")return await managedChannelRegister(req,u);
   if(action==="managed_channel_sync")return await managedChannelSync(req,u);
   if(action==="managed_political_news")return await managedPoliticalNews(req,u);
   if(action==="managed_political_news_list")return await managedPoliticalNewsList(req,u);
