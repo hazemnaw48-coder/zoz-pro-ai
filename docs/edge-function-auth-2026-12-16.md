@@ -1,26 +1,61 @@
 # Edge function auth notes (2026-12-16)
 
-Read-only audit of the production project `oxyzxbkwhafzaztraowc`. Verdicts for the six functions in scope:
-`zoz-kdp-report-import` VERIFIED (verify_jwt = true), and `zoz-ad-studio`, `zoz-video-provider-connect`,
-`zoz-pro-ai-video-studio`, `zoz-pro-voiceover`, `zoz-pro-tiktok` PARTIAL (verify_jwt = false, owner check inside the function).
+Read-only audit of the production project `oxyzxbkwhafzaztraowc`. Snapshot taken 2026-12-16 13:32 EET from the deployment records (`GET /v1/projects/{ref}/functions`), the deployed bundles, and isolated tests against a mock Supabase. No production setting was changed.
+
+## How account ownership is proven
+
+Three mechanisms appear across these functions. None of them trusts a header by itself.
+
+1. **Supabase session, verified server-side.** The function takes the caller's bearer token and calls `/auth/v1/user` with the project publishable key. A session is accepted only when the returned user id is a UUID and the email matches the owner address exactly (`hazemnaw48@gmail.com`). Five of the six also require `email_confirmed_at`; `zoz-kdp-report-import` does not.
+2. **Paired device credential** (`x-zoz-device-token`, 40+ chars). SHA-256 of the token must match `zoz_pro_device_credentials.token_hash` with `revoked_at is null`; the linked device must be `active` in `zoz_pro_device_registry` and belong to the same owner. `zoz-pro-voiceover` additionally requires the `video.intake.upload` capability and accepts the device only for `action=generate_from_script`.
+3. **Internal scheduler credential** (`x-zoz-autopilot-token`). Validated server-side through `zoz_check_autopilot_secret`; the owner id then comes from `zoz_internal_owner_id`. This is a shared secret, not a user session, and is scoped per function (see the table).
+
+Ownership is an email allowlist in code, not a roles table. No function reads `app_metadata` or a role row, and `user_metadata` is never trusted.
+
+## Where RLS is bypassed and why
+
+All six functions talk to PostgREST and Storage with the service-role key, so Postgres row-level security does not apply to their queries. They enforce ownership themselves: every REST path carries `owner_id=eq.<verified id>`, and every storage path is prefixed with the verified owner id (`<owner_id>/...`). This is deliberate: the functions run server-side jobs that must act for one owner without a user JWT on every internal call, so RLS cannot be the boundary. The consequence is that a missed predicate would be a cross-owner read, which is why each query in scope was checked individually.
+
+One table has no owner column: `zoz_pro_agent_tool_access` is a shared definition. `zoz-video-provider-connect` writes one grant row there (agent-scoped) as part of connecting the provider; that write is global by design.
+
+## Per-function record
+
+| Function | Deployed version | verify_jwt (deployed) | Ownership proof | Data access | RLS | Verdict |
+|---|---|---|---|---|---|---|
+| `zoz-kdp-report-import` | 12 | true | owner email + UUID id (no confirmed-email check) | service role; assets, books, snapshots, agent events filtered by `owner_id` | bypassed; explicit predicates | VERIFIED |
+| `zoz-ad-studio` | 11 | false (this branch sets true) | owner email + confirmed email | none; Gemini call only, no database, no storage | not applicable | PARTIAL |
+| `zoz-video-provider-connect` | 13 | false (this branch sets true) | owner email + confirmed email | service role; catalog read, connection read/write by `owner_id`, one shared grant row | bypassed; explicit predicates | PARTIAL |
+| `zoz-pro-ai-video-studio` | 19 | false | owner email + confirmed email, or scheduler secret limited to the Fekra channel and `fekra_character` | service role; channels and scripts by `owner_id`, storage under `<owner_id>/`, Hugging Face token via `zoz_hf_get_token(p_owner_id)` | bypassed; explicit predicates | PARTIAL |
+| `zoz-pro-voiceover` | 11 | false | owner email + confirmed email, or device token with `video.intake.upload` (single action) | service role; channels and scripts by `owner_id`, storage under `<owner_id>/`, signed URLs | bypassed; explicit predicates | PARTIAL |
+| `zoz-pro-tiktok` | 19 | false | owner email + confirmed email, or scheduler secret limited to `analytics` (fix branch) | service role; channels, uploads, OAuth state bound to `owner_id` | bypassed; explicit predicates | PARTIAL |
+
+Classification is unchanged: 1 VERIFIED, 5 PARTIAL, 0 UNVERIFIED. PARTIAL means the gateway check (`verify_jwt`) is off and the protection is the in-code owner check.
 
 ## verify_jwt
 
-`supabase/config.toml` now pins `verify_jwt = true` for `zoz-ad-studio` and `zoz-video-provider-connect`.
-Both are called only from the panel with the owner's access token. `zoz-kdp-report-import` is already `true`.
+`supabase/config.toml` pins `verify_jwt = true` for `zoz-ad-studio` and `zoz-video-provider-connect`; `zoz-kdp-report-import` is already `true`.
 
-`zoz-pro-voiceover` and `zoz-pro-device-agent` stay at `verify_jwt = false` on purpose: the Android client
-authenticates with a device credential, not a user JWT, so gateway JWT verification would reject it.
+`zoz-pro-voiceover` and `zoz-pro-device-agent` stay at `false`: the Android client authenticates with a device credential, not a user JWT, so gateway verification would reject it. `zoz-pro-ai-video-studio` and `zoz-pro-tiktok` stay at `false` because their scheduler path carries no JWT.
 
 ## Device authentication (zoz-pro-voiceover, zoz-pro-device-agent)
 
 - Header: `x-zoz-device-token`, at least 40 characters.
-- Verification: the token is SHA-256 hashed and matched against `zoz_pro_device_credentials.token_hash` with `revoked_at is null`, then the linked device must exist in `zoz_pro_device_registry` with `device_status = active` and the owner must match. `last_used_at` is updated on success.
-- Capability: `zoz-pro-voiceover` additionally requires the `video.intake.upload` capability and accepts the device credential only for `action=generate_from_script`. `zoz-pro-device-agent` uses the device credential only on device-scoped actions; its admin actions require an owner session.
-- Revocation: set `revoked_at` on the credential or `device_status` away from `active` on the device. Both take effect on the next request; there is no cached session.
+- Verification: SHA-256 hash matched against `zoz_pro_device_credentials` with `revoked_at is null`, then the device must be `active` in `zoz_pro_device_registry` with the same owner. `last_used_at` is updated on success.
+- Capability: `zoz-pro-voiceover` requires `video.intake.upload` and accepts the device only for `action=generate_from_script`. `zoz-pro-device-agent` uses the device credential only on device-scoped actions; its admin actions require an owner session.
+- Revocation: set `revoked_at`, or change `device_status` away from `active`. Both apply on the next request; nothing is cached.
 
-## Known gaps (not fixed here)
+## Known gaps and open branches
 
-- `zoz-pro-voiceover-render-once` is deployed with no authentication at all (fix branch `fix/zoz-pro-voiceover-render-once-auth`).
-- `zoz-pro-youtube-analytics` accepted the internal scheduler credential for every action (fix branch `fix/zoz-pro-youtube-analytics-internal-scope`).
-- `zoz-company-agent` already limits that credential to `run_next` in the deployed v109.
+- `zoz-pro-voiceover-render-once` is deployed with no authentication at all: `fix/zoz-pro-voiceover-render-once-auth` (PR #133).
+- `zoz-pro-youtube-analytics` accepted the scheduler secret for every action: `fix/zoz-pro-youtube-analytics-internal-scope` (PR #134).
+- `zoz-pro-tiktok` accepted it for every action: `fix/zoz-pro-tiktok-internal-scope` (PR #132).
+- `zoz-company-agent` already limits the secret to `run_next` in the deployed v109.
+- `zoz-hf-video-pipeline` and `zoz-provision-private-repo` accept the scheduler secret as their only credential; not changed in this set.
+- The 15-minute TikTok analytics caller is not identified: no `cron.job` entry, no GitHub Actions workflow, and no function in the project calls it. The snapshots stop during the December 402 outage and resume automatically, which points to an external scheduler.
+
+## How this was verified
+
+- Deployment facts: Management API function list (version, `verify_jwt`, `ezbr_sha256`, update time).
+- Code: the deployed ESZIP bundles were downloaded and the original sources extracted; five of the six have no source in the repository.
+- Behaviour: live unauthenticated, anon-key-only and fake-JWT requests all returned 401 (gateway rejection for `zoz-kdp-report-import`, in-code rejection for the rest); OPTIONS returns no data; the TikTok OAuth callback rejects a missing or unknown state.
+- Fixes: each change was tested against a mock Supabase with synthetic data, before and after.
