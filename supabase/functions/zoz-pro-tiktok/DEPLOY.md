@@ -44,8 +44,13 @@ Eleven cases, run against the v20 source and this branch. Mocked endpoints: `/au
 | internal secret / `upload_inbox` | 400 | **403** |
 | internal secret / `upload_status` | 400 | **403** |
 | invalid internal secret / `analytics` | 401 | 401 |
+| internal secret / no `action` at all | 404 | **403** |
 
 An invalid internal secret falls through to owner authentication and returns 401, not 403: the 403 is specific to a secret that `zoz_check_autopilot_secret` accepts.
+
+Every 403 case is also counted, not just read: the harness records each backend call the request makes and refuses any fetch that leaves the mock. On this branch a refused request reaches exactly one RPC (`zoz_check_autopilot_secret`, the check itself), zero tables, zero storage objects and zero external providers, so the action dispatcher is never entered. v20 on the same harness reaches a table or provider call in every one of those cases. The harness is `test/auth-matrix.mjs`; run it with `LABEL=branch FN_PATH=<path to index.ts with the jsr import removed> node --experimental-strip-types test/auth-matrix.mjs`.
+
+Result on this branch: 12 of 12 cases pass. On the deployed v20 source, 5 of 12 pass (the other seven are the behaviour this branch removes).
 
 ## Caller identified (2026-12-16, corrected)
 
