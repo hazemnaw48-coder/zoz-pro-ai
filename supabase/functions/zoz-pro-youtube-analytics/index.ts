@@ -23,6 +23,8 @@ const GOOGLE_CLIENT_ID = Deno.env.get("GOOGLE_CLIENT_ID") || "";
 const GOOGLE_CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") || "";
 const VIDIQ_MCP_API_KEY = Deno.env.get("VIDIQ_MCP_API_KEY") || "";
 const OWNER_EMAIL = (Deno.env.get("ZOZ_OWNER_EMAIL") || "hazemnaw48@gmail.com").trim().toLowerCase();
+// Internal scheduler credential is limited to the automation and sync actions below.
+const INTERNAL_ALLOWED_ACTIONS = ["autopilot_run","live_monitor_run","autopilot_handoff","internal_validate","analytics","videos","video_analytics","save_snapshot","managed_channel_sync","managed_channel_calendar_generate","studio_generate"];
 const SELF = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-analytics";
 const CALLBACK_URL = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-oauth-callback";
 const CHANNEL_ID = "UCIael48cvwPG3gKj--c7HKw";
@@ -61,7 +63,7 @@ async function owner(req: Request) {
       if (valid !== true) return null;
       const ownerId = await db("rpc/zoz_internal_owner_id");
       if (typeof ownerId !== "string" || !ownerId) return null;
-      return { id: ownerId, email: OWNER_EMAIL, email_confirmed_at: "internal-scheduled" };
+      return { id: ownerId, email: OWNER_EMAIL, email_confirmed_at: "internal-scheduled", _internal: true };
     } catch { return null; }
   }
   const auth = req.headers.get("authorization") || "";
@@ -74,6 +76,14 @@ async function owner(req: Request) {
   if (!r.ok) return null;
   const u = await r.json().catch(() => ({}));
   return String(u.email || "").trim().toLowerCase() === OWNER_EMAIL && u.email_confirmed_at ? u : null;
+}
+async function isInternalCaller(req: Request) {
+  const token = req.headers.get("x-zoz-autopilot-token") || "";
+  if (!token) return false;
+  try {
+    const valid = await db("rpc/zoz_check_autopilot_secret", { method: "POST", body: JSON.stringify({ p_token: token }) });
+    return valid === true;
+  } catch { return false; }
 }
 async function sha(s: string) {
   const b = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
@@ -1482,6 +1492,7 @@ Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (req.method !== "POST") return fail("Use POST. OAuth callback is handled by the separate callback function.", 405);
   const action=url.searchParams.get("action")||"";
+  if (action && !INTERNAL_ALLOWED_ACTIONS.includes(action) && await isInternalCaller(req)) return fail("Internal scheduler credential is limited to the automation actions.", 403);
   if (action === "internal_validate") {
     const u = await owner(req);
     return u ? json({ok:true}) : fail("Internal automation authentication failed.",401);
