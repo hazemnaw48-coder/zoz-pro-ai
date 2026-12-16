@@ -16,3 +16,7 @@
 ## Rollback
 
 Redeploy the previous bundle (v19) from the dashboard. No data or schema change is involved; the only behavioural difference is the internal action allowlist.
+
+## Where the rollback plan lives
+
+The pull-request description could not be updated: the available GitHub token is scoped to Contents + Workflows and returns `403 Resource not accessible by personal access token` on the pulls endpoint. This file is the deploy and rollback record for the branch (owner decision, 2026-12-16: no new token is requested for this).
