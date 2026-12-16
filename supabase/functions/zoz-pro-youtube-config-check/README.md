@@ -1,4 +1,4 @@
-# zoz-pro-youtube-config-check — close anonymous access
+# zoz-pro-youtube-config-check — owner session required
 
 Deployed version 16, `verify_jwt = false`, deployed 2026-11-26. It has no source in this repository; the description below comes from the deployed bundle.
 
@@ -16,7 +16,16 @@ It returns no secret value and no row from any table: the table checks are `sele
 
 ## Change in this branch
 
-`supabase/config.toml` sets `verify_jwt = true` for `zoz-pro-youtube-config-check`.
+Two layers, both kept:
+
+1. **`supabase/config.toml`** sets `verify_jwt = true` (from the earlier branch). It rejects a request with no JWT or an invalid one at the gateway.
+2. **The function source is now in the repository** with an owner gate that runs before either table probe. It follows the same pattern as `zoz-ad-studio` (lines 25/31) and `zoz-video-provider-connect` (lines 12/15): `fetch(SUPABASE_URL + "/auth/v1/user")` with `apikey` = the publishable key and `authorization` = the caller's bearer token, 10-second timeout, accepted only when the returned id exists, the email equals the owner address, and `email_confirmed_at` is present. Anything else returns 401 `Owner session required.`
+
+The gateway check alone was not an owner check: the publishable (anon) key is a signed project JWT and would have passed it. The in-code gate is what limits access to the owner.
+
+**Order:** `OPTIONS` (204, no body) → method check (GET only, 405) → owner session (401) → the two table probes → the report.
+
+**The report is unchanged**: same keys, same values, same formatting. Only the gate in front of it is new.
 
 ## Callers
 
@@ -36,6 +45,23 @@ So gateway verification closes anonymous access without breaking a call path tha
 
 Remove the `[functions.zoz-pro-youtube-config-check]` block and redeploy, which restores `verify_jwt = false`. No data or schema change is involved.
 
+
+## Tests
+
+`test/auth-matrix.mjs` — eight cases, 8 of 8 pass. Every backend call is counted; the harness refuses and counts any host it does not mock.
+
+| Case | Result | `select` on the two tables | Calls to `/auth/v1/user` |
+|---|---|---|---|
+| no header | 401 `Owner session required.` | 0 | 0 |
+| anon key as bearer | 401 | 0 | 1 (rejected by the auth server) |
+| invalid JWT | 401 | 0 | 1 (rejected) |
+| non-owner session | 401 | 0 | 1 |
+| owner session without a confirmed email | 401 | 0 | 1 |
+| confirmed owner session | 200, same report | 2 | 1 |
+| `OPTIONS` | 204, no body | 0 | 0 |
+| `POST` | 405 | 0 | 0 |
+
+Run it with `LABEL=branch FN_PATH=<index.ts with the jsr import line removed> node --experimental-strip-types test/auth-matrix.mjs`.
 
 ## What was verified locally (2026-12-16)
 
