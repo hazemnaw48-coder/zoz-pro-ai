@@ -33,7 +33,11 @@ Classification is unchanged: 1 VERIFIED, 5 PARTIAL, 0 UNVERIFIED. PARTIAL means 
 
 ## verify_jwt
 
+What the gateway check does and does not do: `verify_jwt = true` rejects a request with no JWT or with an invalid or expired one. **It is not an owner check.** Any valid project JWT passes, including the publishable (anon) key used as a bearer token. The email comparison inside the function remains the boundary; the gateway only removes anonymous traffic.
+
 `supabase/config.toml` pins `verify_jwt = true` for `zoz-ad-studio` and `zoz-video-provider-connect`; `zoz-kdp-report-import` is already `true`.
+
+**When the change takes effect:** `config.toml` is applied when the function is deployed or redeployed, not when the branch is merged. Merging this branch alone changes nothing in production.
 
 `zoz-pro-voiceover` and `zoz-pro-device-agent` stay at `false`: the Android client authenticates with a device credential, not a user JWT, so gateway verification would reject it. `zoz-pro-ai-video-studio` and `zoz-pro-tiktok` stay at `false` because their scheduler path carries no JWT.
 
@@ -52,6 +56,22 @@ Classification is unchanged: 1 VERIFIED, 5 PARTIAL, 0 UNVERIFIED. PARTIAL means 
 - `zoz-company-agent` already limits the secret to `run_next` in the deployed v109.
 - `zoz-hf-video-pipeline` and `zoz-provision-private-repo` accept the scheduler secret as their only credential; not changed in this set.
 - The 15-minute TikTok snapshot writer is `zoz-pro-agent`, corrected 2026-12-16: its `syncTikTokAnalyticsForAgent` POSTs `zoz_pro_tiktok_analytics_snapshots` itself (`source: "tiktok-display-api"`), reached from `autonomous_run`, on the cron 10 (`*/15`) -> `zoz-company-agent` -> `zoz-pro-agent` chain. `zoz_pro_automation_runs` last shows that worker at 12:15:17.487Z and the next snapshot landed at 12:15:22.576Z. No external caller of `zoz-pro-tiktok` exists in the evidence; the panel reaches it through `zoz-tool-gateway` with an owner session. An earlier note in this file read the cadence as an unidentified external scheduler; that reading was wrong.
+
+## Call sites for the two functions this branch flips (2026-12-16)
+
+Every caller found in the repository, with the header it sends:
+
+| Function | Call site | Authorization header |
+|---|---|---|
+| `zoz-ad-studio` | `channel-control.html:2689` (`action=health`) | `Bearer session.access_token` |
+| `zoz-ad-studio` | `channel-control.html:2700` (`action=generate_copy`) | `Bearer session.access_token` |
+| `zoz-video-provider-connect` | `channel-control.html:799` (GET status) | `Bearer session.access_token` |
+| `zoz-video-provider-connect` | `channel-control.html:838` (POST token) | `Bearer session.access_token` |
+| `zoz-video-provider-connect` | `video-provider-connect.html:45` (POST token) | `Bearer session.access_token` |
+
+No deployed edge function calls either one: a scan of all 41 deployed bundles finds no `functions/v1/zoz-ad-studio` or `functions/v1/zoz-video-provider-connect` reference outside the function itself.
+
+So flipping the gateway check does not break a call path that exists in the evidence. The residual risk is a caller outside the repository (a saved browser tab with an old build, a script, a bookmarklet) that sends only the anon key; such a call would go from 200 to 401.
 
 ## How this was verified
 
