@@ -1,5 +1,7 @@
 # zoz-pro-youtube-config-check — owner session required
 
+**Candidate for deployment: `65583ef2` — includes the owner-session gate; supersedes `32a788d` for release.** See `CANDIDATE.md`.
+
 Deployed version 16, `verify_jwt = false`, deployed 2026-11-26. It has no source in this repository; the description below comes from the deployed bundle.
 
 ## What it exposes today
