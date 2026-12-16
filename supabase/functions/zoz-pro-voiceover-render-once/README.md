@@ -15,18 +15,29 @@ Without one of those the request returns 401 with no provider call and no URL. A
 
 The internal scheduler path (`x-zoz-autopilot-token`) stays. No caller of this function is known, so removing a credential path before proving nobody uses it could break an unattended job. The gate is enough: anonymous access is closed, and the scheduler credential is checked server-side through `zoz_check_autopilot_secret`.
 
-## Scope of the internal scheduler credential
+## Bounded fix: what this change does and does not do
 
-This function is a single-purpose tool: one POST renders one fixed preview clip and returns one signed URL. There is no per-action surface to narrow, so the credential's scope equals the whole function by construction; that is why it stays, and the gate plus the route/action checks are what limit it.
+This is a bounded fix, and the bounds are explicit:
 
-Enforced before any work:
+**Restricted to method, path and action.**
 
-- method must be POST (anything else 405);
-- path must be the function's own route (any other path 404);
-- an optional JSON body may name `action: "render_once"` only; any other action is 400;
-- the credential itself is validated server-side through `zoz_check_autopilot_secret`, and an owner session must pass the email and confirmation check.
+- Method: `POST` only. Any other method returns 405 before anything else runs.
+- Path: the function's own route only. Any other path returns 404.
+- Action: an optional JSON body may name `action: "render_once"`. Any other action returns 400.
 
-Tests against the mock Supabase (stubbed Gemini, no production calls):
+**Not narrowed: the scheduler credential itself.** The internal credential (`x-zoz-autopilot-token`) keeps whole-function scope, because this function is a single-purpose tool: one POST renders one fixed preview clip and returns one signed URL. There is no per-action surface to attach a narrower grant to, so narrowing the credential would mean inventing actions that do not exist. What limits it is the route and action surface above, plus the server-side check of the credential itself.
+
+**Order of checks (nothing runs before authentication):**
+
+1. method check;
+2. server configuration check;
+3. `authorize(req)` — owner session (email match plus confirmed email) or the scheduler credential validated through `zoz_check_autopilot_secret`;
+4. route check, then action check;
+5. only then the storage HEAD check, the Gemini provider call, the storage write, and `sign()`.
+
+So an unauthenticated or out-of-scope request never consumes a provider call, never touches storage, and never receives a signed URL.
+
+## Tests: rejection outside the scope
 
 | Case | Result | Provider calls | Storage calls |
 |---|---|---|---|
