@@ -53,6 +53,15 @@ Remove the `[functions.zoz-pro-youtube-config-check]` block and redeploy, which 
 
 `config.toml` is read by the deploy pipeline when the function is built; it is not code that runs inside the function, and there is no local emulation of the gateway's JWT check available here. The branch also contains no function source (the deployed bundle is the only copy), so there is nothing under test beyond the TOML file itself, which point 1 above checks.
 
-## Note on the gateway check
+## What `verify_jwt = true` does NOT do — read this before relying on it
 
-`verify_jwt = true` rejects a request with no JWT or with an invalid one. Any valid project JWT passes, including the publishable (anon) key used as a bearer token, so this removes anonymous visitors, not a determined caller holding the public key. Closing the endpoint for that caller means deleting it or adding an owner check in code; neither is part of this branch.
+**`verify_jwt = true` accepts the public anon key.** The anon key is a signed project JWT, so a caller who holds it (it is shipped in every panel page and is public by design) still passes the gateway and still receives the configuration report.
+
+So this branch does **not** restrict access to the owner. What it closes is exactly two kinds of caller:
+
+- a request with **no** `Authorization` header;
+- a request with an **invalid or expired** JWT.
+
+It does not close a caller holding the publishable/anon key. Nothing in this branch should be read as owner protection: the function has no owner check in its code, and the gateway check is not one.
+
+Closing the endpoint for a caller holding the public key needs an owner check inside the function (session verified through `/auth/v1/user`, email compared to the owner, `email_confirmed_at` present), or deleting the function. Neither is part of this branch; the design is proposed separately.
