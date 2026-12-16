@@ -51,7 +51,7 @@ Classification is unchanged: 1 VERIFIED, 5 PARTIAL, 0 UNVERIFIED. PARTIAL means 
 - `zoz-pro-tiktok` accepted it for every action: `fix/zoz-pro-tiktok-internal-scope` (PR #132).
 - `zoz-company-agent` already limits the secret to `run_next` in the deployed v109.
 - `zoz-hf-video-pipeline` and `zoz-provision-private-repo` accept the scheduler secret as their only credential; not changed in this set.
-- The 15-minute TikTok analytics caller is not identified: no `cron.job` entry, no GitHub Actions workflow, and no function in the project calls it. The snapshots stop during the December 402 outage and resume automatically, which points to an external scheduler.
+- The 15-minute TikTok snapshot writer is `zoz-pro-agent`, corrected 2026-12-16: its `syncTikTokAnalyticsForAgent` POSTs `zoz_pro_tiktok_analytics_snapshots` itself (`source: "tiktok-display-api"`), reached from `autonomous_run`, on the cron 10 (`*/15`) -> `zoz-company-agent` -> `zoz-pro-agent` chain. `zoz_pro_automation_runs` last shows that worker at 12:15:17.487Z and the next snapshot landed at 12:15:22.576Z. No external caller of `zoz-pro-tiktok` exists in the evidence; the panel reaches it through `zoz-tool-gateway` with an owner session. An earlier note in this file read the cadence as an unidentified external scheduler; that reading was wrong.
 
 ## How this was verified
 
