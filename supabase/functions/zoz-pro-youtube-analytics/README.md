@@ -8,9 +8,11 @@ Read-only audit note, 2026-12-16. No production setting was changed.
 |---|---|---|---|
 | Owner session | `authorization: Bearer <access_token>` | `/auth/v1/user`, email must equal the owner and `email_confirmed_at` must be set | every action |
 | Internal scheduler credential | `x-zoz-autopilot-token` | `zoz_check_autopilot_secret(p_token)` | `INTERNAL_ALLOWED_ACTIONS` only; anything else returns 403 |
-| Intake token | `x-zoz-intake-token` (32+ chars) | SHA-256 matched against `zoz_pro_video_intake_sources` (`is_active`, `expires_at`), `last_used_at` updated on success | the intake actions only; anything else returns 403 |
+| Intake token | `x-zoz-intake-token` (32+ chars) | SHA-256 matched against `zoz_pro_video_intake_sources` (`is_active`, `expires_at`), `last_used_at` updated on success | `intake_create`, `intake_signed_part`, `intake_part_done`, `intake_finalize`, `intake_status` only |
 
 The intake path was undocumented before this branch. It is a per-source token tied to a row in `zoz_pro_video_intake_sources`, so revoking it means `is_active = false` on that row (or letting `expires_at` pass); nothing is cached between requests.
+
+The deployed code already narrows this path inside the dispatcher: `if (u.is_intake_source && !["intake_create","intake_signed_part","intake_part_done","intake_finalize","intake_status"].includes(action)) return fail("Approved-center tokens can only create and upload…", 403)` (source line 1512). So the effective intake scope is five actions, not the twelve that `intakeActions` lists. This branch adds a second layer above it: a request that presents an intake token for an action outside the intake set now returns 403 at the gate instead of falling through to owner authentication and returning 401.
 
 The action itself is read from the query string only (`url.searchParams.get("action")`), never from the body, so the two gates above cover every handler in the dispatcher.
 
@@ -40,6 +42,27 @@ Removing the six unbacked actions does not remove them from the function; they s
 
 1. The internal gate no longer depends on the action being present: a request carrying a valid internal secret with no action now returns 403 instead of falling through to the dispatcher.
 2. The internal allowlist drops from 11 actions to the 5 with an evidenced scheduled caller.
-3. The intake token path is documented and explicitly limited: a request that presents an intake token for a non-intake action returns 403 instead of 401.
+3. The intake token path is documented, and a request that presents an intake token for a non-intake action returns 403 instead of 401.
+
+## Tests
+
+`test/auth-matrix.mjs` — twelve cases, 12 of 12 pass on this branch. Every refused request is counted, not just read: the harness records each backend call and refuses and counts any host it does not mock.
+
+| Case | Result | Backend calls | Secret checks |
+|---|---|---|---|
+| no auth / `analytics` | 401 | — | — |
+| non-owner session / `analytics` | 401 | — | — |
+| internal secret / no action | 403 | 0 | 1 |
+| internal secret / `analytics` | 403 | 0 | 1 |
+| internal secret / `videos` | 403 | 0 | 1 |
+| internal secret / `internal_validate` | 403 | 0 | 1 |
+| internal secret / `save_snapshot` | 403 | 0 | 1 |
+| internal secret / `autopilot_run` (allowed) | not 403 (reaches the dispatcher) | — | — |
+| intake token / `analytics` (out of scope) | 403 | 0 | 0 |
+| intake token / `intake_create` (allowed) | not 403 (400 on the missing channel id) | — | — |
+| intake token / `intake_source_list` (inner guard) | 403 from the dispatcher's own check | — | — |
+| owner session / `analytics` | not 403 (400 on missing dates) | — | — |
+
+Run it with `LABEL=branch FN_PATH=<index.ts with the jsr import line removed> node --experimental-strip-types test/auth-matrix.mjs`.
 
 Owner-session behaviour is unchanged.
