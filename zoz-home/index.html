@@ -160,13 +160,13 @@ const SURFACES = [
   {id:'center', area:'channels', name:'مركز التحليل والقنوات', desc:'القنوات، التحليلات، الفيديوهات، الرفع، التقويم، والوكلاء. الصفحة الرئيسية.', url:CENTER, host:'worker', auth:'دخول المالك'},
   {id:'center-gh', area:'channels', name:'نفس المركز على GitHub', desc:'نفس الصفحة بالظبط على أصل تاني. جلسة مستقلة عن الـworker.', url:GH+'channel-control.html', host:'GitHub', auth:'دخول المالك'},
   {id:'perf', area:'channels', name:'لوحة أداء القنوات', desc:'مؤشرات ومقاطع وتوصيات لكل قناة، ومزامنة خلفية كل ٤ ساعات.', url:GH+'dashboard.html', host:'GitHub', auth:'دخول المالك'},
-  {id:'ytmanager', area:'channels', name:'إدارة يوتيوب', desc:'أدوات إدارة القناة من صفحة مستقلة.', url:GH+'youtube-manager.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'ytmanager', area:'channels', name:'إدارة يوتيوب', desc:'أدوات إدارة القناة من صفحة مستقلة.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
   {id:'ytanalytics', area:'channels', name:'تحليلات يوتيوب (قديمة)', desc:'صفحة مستقلة انتهت مهمتها بعد ربط القنوات من المركز.', url:GH+'youtube-analytics.html', host:'GitHub', auth:'بدون'},
 
   {id:'prodcenter', area:'production', name:'مركز الإنتاج', desc:'إنشاء محتوى، ربط القنوات، والتفويض المباشر.', url:GH+'production-center.html', host:'GitHub', auth:'دخول المالك'},
   {id:'workbench', area:'production', name:'ورشة إنتاج الفيديو', desc:'الحزمة الواردة، بطاقة التنفيذ، ومهام الإنتاج المحفوظة.', url:GH+'production-workbench.html', host:'GitHub', auth:'دخول المالك'},
-  {id:'studio', area:'production', name:'استوديو Active Pro', desc:'مركز الإنتاج والتحكم المستقل.', url:GH+'studio.html', host:'GitHub', auth:'دخول المالك'},
-  {id:'proof', area:'production', name:'استوديو المحاكاة', desc:'إثبات TikTok تجريبي.', url:GH+'proof-studio.html', host:'GitHub', auth:'بدون'},
+  {id:'studio', area:'production', name:'استوديو Active Pro', desc:'مركز الإنتاج والتحكم المستقل.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
+  {id:'proof', area:'production', name:'استوديو المحاكاة', desc:'إثبات TikTok تجريبي.', url:'', host:'GitHub', auth:'بدون', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
 
   {id:'tiktok', area:'publish', name:'TikTok', desc:'ربط الحسابات، التحليلات، والرفع لصندوق الوارد. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
   {id:'kdp', area:'publish', name:'كتب Amazon KDP', desc:'الرف والمبيعات واستيراد تقارير KDP. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
@@ -178,14 +178,14 @@ const SURFACES = [
   {id:'appfactory', area:'devices', name:'مصنع التطبيقات', desc:'محفظة التطبيقات وطلب تطبيق جديد.', url:GH+'android-app-factory.html', host:'GitHub', auth:'دخول المالك'},
   {id:'pairing', area:'devices', name:'اقتران الهاتف', desc:'رمز اقتران مؤقت لتطبيق ZOZ Flow Bridge. جوه المركز.', url:CENTER, host:'worker', auth:'دخول المالك'},
 
-  {id:'agent', area:'ops', name:'الوكيل التنفيذي', desc:'تحليل القناة، مسودات المحتوى، وسجل التشغيل.', url:GH+'agent-control.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'agent', area:'ops', name:'الوكيل التنفيذي', desc:'تحليل القناة، مسودات المحتوى، وسجل التشغيل.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
   {id:'office', area:'ops', name:'مكتب الشركة الذكي', desc:'مساعد التشغيل، الذاكرة الدائمة، وإسناد المهام.', url:GH+'company-office.html', host:'GitHub', auth:'دخول المالك'},
   {id:'whatsapp', area:'ops', name:'مركز واتساب الشركة', desc:'قناة ZOZ Business، المحادثات، وصندوق الإرسال.', url:GH+'whatsapp-center.html', host:'GitHub', auth:'دخول المالك'},
-  {id:'intel', area:'ops', name:'Intelligence', desc:'بحث وتشخيص وتحويل النتيجة لمهمة.', url:GH+'intelligence.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'intel', area:'ops', name:'Intelligence', desc:'بحث وتشخيص وتحويل النتيجة لمهمة.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
   {id:'inventory', area:'ops', name:'حصر الأسطح', desc:'كل الأسطح وحالتها وآخر فحص، وبنود الإغلاق.', url:GH+'zoz-home/inventory.html', host:'GitHub', auth:'بدون'},
 
   {id:'mehwar', area:'products', name:'MEHWAR', desc:'منصة تشغيل وإدارة الأعمال. منتج مستقل.', url:GH+'customer-portal.html', host:'GitHub', auth:'دخول المالك'},
-  {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:GH+'software-factory.html', host:'GitHub', auth:'دخول المالك'},
+  {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
   {id:'fieldops', area:'products', name:'ZOZ FieldOps', desc:'إدارة شركات الخدمات الميدانية. منتج مستقل.', url:GH+'fieldops/', host:'GitHub', auth:'بدون'},
   {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. النهاردة بتقول «Codex offline» و«Not deployed».', url:'https://zoz-pro-ai-ruddy.vercel.app/', host:'Vercel', auth:'توكن تحكم'},
   {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:'', host:'GitHub', auth:'بدون', off:'الصفحة تحوّل إلى دالة غير منشورة (zoz-external-tool-console)، فالرابط ينتهي بصفحة خطأ. الرابط معطّل حتى قرار إعادة التوجيه أو الحذف.'},
@@ -314,7 +314,7 @@ async function probe(url){
   }
 }
 async function checkAll(){
-  const items = SURFACES.slice();
+  const items = SURFACES.filter(s=>!s.off);
   let i = 0;
   $('#checked').textContent = 'بيفحص…';
   async function lane(){
