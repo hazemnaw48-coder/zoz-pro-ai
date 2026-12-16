@@ -33,7 +33,7 @@ header.top{
   background:rgba(11,20,33,.92);backdrop-filter:blur(10px);
   border-bottom:1px solid var(--line);
 }
-.top-in{display:flex;align-items:center;gap:12px;padding-top:10px;padding-bottom:10px}
+.top-in{display:flex;align-items:center;gap:12px;padding-top:10px;padding-bottom:10px;flex-wrap:wrap}
 .mark{display:flex;align-items:baseline;gap:8px}
 .mark b{font-size:22px;letter-spacing:.14em;color:var(--gold)}
 .mark span{font-size:12px;color:var(--dim)}
@@ -41,8 +41,10 @@ header.top{
 .pill{
   display:inline-flex;align-items:center;gap:6px;
   border:1px solid var(--line);border-radius:999px;
-  padding:5px 10px;font-size:12px;color:var(--muted);white-space:nowrap;
+  padding:5px 10px;font-size:12px;color:var(--muted);white-space:normal;line-height:1.3;text-align:center;max-width:100%;
 }
+.pill[data-partial="1"]{border-color:#6b5526;color:#e8cf9a}
+.pill[data-preview="1"]{border-color:#6b5526;color:#e8cf9a;background:#1b1c22}
 nav.areas{
   display:flex;gap:8px;overflow-x:auto;padding:8px 0 12px;
   scrollbar-width:none;-webkit-overflow-scrolling:touch;
@@ -60,6 +62,7 @@ nav.areas button[aria-current="true"]{background:var(--gold);border-color:var(--
   border-radius:var(--r);background:var(--bg2);
 }
 .legend .item{display:flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.legend .item b{color:var(--text);font-weight:600}
 .legend .grow{flex:1}
 .switch{
   min-height:36px;padding:0 12px;border-radius:999px;border:1px solid var(--line);
@@ -91,8 +94,10 @@ h2.sec small{font-weight:400;font-size:12px;color:var(--dim)}
 .tag.auth{color:#c9d6e6}
 .state{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--muted)}
 .state b{font-weight:600}
+.state .src{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:1px 6px;margin-inline-start:auto;text-align:center}
 .card .why{font-size:12.5px;color:var(--amber);line-height:1.5}
 .card .why span{color:var(--dim)}
+.card[data-state="unchecked"] .why{color:var(--dim)}
 .open{
   display:inline-flex;align-items:center;justify-content:center;gap:8px;
   min-height:44px;border-radius:10px;border:1px solid var(--line);
@@ -123,14 +128,15 @@ body.preview .banner{display:block}
 
 <main class="wrap">
   <div class="legend">
-    <div class="item"><i class="dot ok"></i>يعمل</div>
-    <div class="item"><i class="dot paused"></i>متوقف مؤقتًا، بسبب مسمّى</div>
-    <div class="item"><i class="dot off"></i>غير متاح</div>
+    <div class="item"><i class="dot ok"></i>يعمل <b id="c-ok">٠</b></div>
+    <div class="item"><i class="dot paused"></i>متوقف مؤقتًا <b id="c-paused">٠</b></div>
+    <div class="item"><i class="dot"></i>غير مفحوص <b id="c-unknown">٠</b></div>
+    <div class="item"><i class="dot off"></i>غير متاح <b id="c-off">٠</b></div>
     <div class="grow"></div>
     <button class="switch" id="previewBtn" aria-pressed="false" type="button">معاينة الحالات</button>
   </div>
 
-  <p class="note"><i class="dot"></i><span id="statusNote">الحالة بتتفحص من المتصفح عند كل فتح، بمهلة ٤ ثواني. «يعمل» معناها رد 2xx اتقرأ فعلًا. «متوقف مؤقتًا» معناها مفيش رد أو رد بكود خطأ. ولو المتصفح مش قادر يقرأ الحالة، الكارت بيفضل «غير مفحوص».</span></p>
+  <p class="note"><i class="dot"></i><span id="statusNote">كل كارت بيقول حالته جاية منين: «فحص مباشر» يعني المتصفح قرأ الرد بنفسه، «حالة محفوظة من status.json» يعني الحالة قديمة ولسه ما اتأكدتش دلوقتي، «تعذّر قراءة الحالة (CORS)» يعني الطلب وصل لكن المتصفح مش مسموح له يقرأ الكود ولا المحتوى. «يعمل» بتتكتب بس لرد 2xx مقروء، ومهلة كل محاولة ٤ ثواني. محاولة no-cors مش دليل إن الصفحة شغالة: الرد بيبقى مبهم، فبتتحسب «غير مفحوص» وعمرها ما بتتحسب نجاح.</span></p>
   <div class="banner">وضع المعاينة: الحالات اللي تحت <b>مش حقيقية</b>، دي بس لمعاينة شكل القسم لما يتوقف. اقفل المعاينة ترجع للحالة الفعلية.</div>
 
   <div id="sections"></div>
@@ -187,23 +193,26 @@ const SURFACES = [
   {id:'mehwar', area:'products', name:'MEHWAR', desc:'منصة تشغيل وإدارة الأعمال. منتج مستقل.', url:GH+'customer-portal.html', host:'GitHub', auth:'دخول المالك'},
   {id:'factory', area:'products', name:'ZOZ Software Factory', desc:'تسجيل المنتجات وتفاصيلها.', url:'', host:'GitHub', auth:'دخول المالك', off:'الصفحة أُزيلت في كوميت التنظيف 1e9e853 (15 ديسمبر 2026)، والوظيفة انتقلت للمركز.'},
   {id:'fieldops', area:'products', name:'ZOZ FieldOps', desc:'إدارة شركات الخدمات الميدانية. منتج مستقل.', url:GH+'fieldops/', host:'GitHub', auth:'بدون'},
-  {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. النهاردة بتقول «Codex offline» و«Not deployed».', url:'https://zoz-pro-ai-ruddy.vercel.app/', host:'Vercel', auth:'توكن تحكم'},
+  {id:'vercel', area:'products', name:'لوحة Vercel القديمة', desc:'Dashboard وCodex وCRM. الصفحة اتأرشفت ومش منشورة.', url:'', host:'Vercel', auth:'توكن تحكم', off:'الرابط بيرجع 404 (اتأرشف) ومفيش وجهة بديلة معتمدة. Dashboard وCodex وCRM مش ليهم بديل مفتوح، والمدخل المعتمد دلوقتي هو المركز. الكارت معطّل لحد قرار إعادة النشر أو الحذف.'},
   {id:'tools', area:'products', name:'بوابة الأدوات', desc:'مدخل سريع لأدوات الربط.', url:'', host:'GitHub', auth:'بدون', off:'الصفحة تحوّل إلى دالة غير منشورة (zoz-external-tool-console)، فالرابط ينتهي بصفحة خطأ. الرابط معطّل حتى قرار إعادة التوجيه أو الحذف.'},
   {id:'legal', area:'products', name:'الخصوصية والشروط', desc:'الصفحات القانونية للمركز.', url:GH+'privacy-policy.html', host:'GitHub', auth:'بدون'}
 ];
 </script>
 <script>
 const LABEL = {unchecked:'غير مفحوص', ok:'يعمل', paused:'متوقف مؤقتًا', off:'غير متاح'};
+const SRC_LABEL = {live:'فحص مباشر', stored:'حالة محفوظة من status.json', cors:'تعذّر قراءة الحالة (CORS)'};
 const STATUS = {};          // id -> {state, reason, lastOk, retry}
 const DEMO = {
   center:{state:'paused', reason:'الدخول بيرفض على هذه الصفحة', lastOk:'اليوم ٤:٤٠ م', retry:'٤:٥٥ م'},
-  appcontrol:{state:'paused', reason:'الكوتة اليومية خلصت على المزوّد', lastOk:'أمبارح ١١:٢٠ م', retry:'بكرة ٩:٠٠ ص'},
-  vercel:{state:'off', reason:'لوحة قديمة، مش مربوطة', lastOk:'-', retry:'-'}
+  appcontrol:{state:'paused', reason:'الكوتة اليومية خلصت على المزوّد', lastOk:'أمبارح ١١:٢٠ م', retry:'بكرة ٩:٠٠ ص'}
 };
 
 const $ = (s)=>document.querySelector(s);
 const toAr = (n)=>String(n).replace(/[0-9]/g, d=>'٠١٢٣٤٥٦٧٨٩'[d]);
-const REAL = {};
+const SNAPSHOT = {};        // آخر حالة موثّقة (فحص مباشر أو status.json)، بترجع بعد قفل المعاينة
+const UNVERIFIED = new Set();  // كروت حالتها مش من فحص مباشر في آخر دورة (محفوظة أو CORS)
+let runToken = 0;           // بيلغي أي فحص قديم لما يبدأ فحص جديد أو تفتح المعاينة
+let lastHeader = null;      // آخر عنوان حالة موثّق، بيرجع بعد قفل المعاينة
 const esc = (s)=>String(s==null?'':s).replace(/[&<>"]/g, c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 
 function st(id){
@@ -214,14 +223,14 @@ function stateLine(id){
   const s = st(id);
   const k = s.state || 'unchecked';
   const dot = k==='ok'?'ok':(k==='paused'?'paused':'off');
-  let html = '<div class="state"><i class="dot '+dot+'"></i><b>'+LABEL[k]+'</b></div>';
-  if(k==='paused' || k==='off'){
-    const bits = [];
-    if(s.reason) bits.push(esc(s.reason));
-    if(k==='paused' && s.lastOk && s.lastOk!=='-') bits.push('<span>آخر نجاح '+esc(s.lastOk)+'</span>');
-    if(k==='paused' && s.retry && s.retry!=='-') bits.push('<span>إعادة المحاولة '+esc(s.retry)+'</span>');
-    if(bits.length) html += '<div class="why">'+bits.join(' · ')+'</div>';
-  }
+  let html = '<div class="state"><i class="dot '+dot+'"></i><b>'+LABEL[k]+'</b>'
+    + (s.src && SRC_LABEL[s.src] ? '<span class="src">'+esc(SRC_LABEL[s.src])+'</span>' : '')
+    + '</div>';
+  const bits = [];
+  if(s.reason) bits.push(esc(s.reason));
+  if(k==='paused' && s.lastOk && s.lastOk!=='-') bits.push('<span>آخر نجاح '+esc(s.lastOk)+'</span>');
+  if(k==='paused' && s.retry && s.retry!=='-') bits.push('<span>إعادة المحاولة '+esc(s.retry)+'</span>');
+  if(bits.length) html += '<div class="why">'+bits.join(' · ')+'</div>';
   return html;
 }
 function cardHTML(s){
@@ -272,6 +281,41 @@ function paint(){
     if(el) el.outerHTML = stateLine(id);
   });
 }
+function counts(){
+  let ok=0, paused=0, unknown=0;
+  SURFACES.filter(s=>!s.off).forEach(function(s){
+    const k = st(s.id).state || 'unchecked';
+    if(k==='ok') ok++; else if(k==='paused') paused++; else unknown++;
+  });
+  return {ok:ok, paused:paused, unknown:unknown, total:ok+paused+unknown};
+}
+function summaryLine(at){
+  const c = counts();
+  const u = [...UNVERIFIED].filter(function(id){ return (st(id).state||'unchecked') !== 'unchecked'; }).length;
+  let t = 'آخر فحص ' + at;
+  if(c.unknown || u) t += ' · فحص جزئي';
+  return t;
+}
+function setCounts(){
+  const c = counts();
+  const put = function(sel, v){ const el = $(sel); if(el) el.textContent = v; };
+  if(document.body.classList.contains('preview')){
+    ['#c-ok','#c-paused','#c-unknown','#c-off'].forEach(function(sel){ put(sel, '—'); });
+    $('#checked').title = 'وضع المعاينة: الأعداد مش حقيقية';
+    return;
+  }
+  put('#c-ok', toAr(c.ok)); put('#c-paused', toAr(c.paused)); put('#c-unknown', toAr(c.unknown));
+  put('#c-off', toAr(SURFACES.filter(function(s){ return !!s.off; }).length));
+  const u = [...UNVERIFIED].filter(function(id){ return (st(id).state||'unchecked') !== 'unchecked'; }).length;
+  $('#checked').title = 'يعمل ' + c.ok + ' · متوقف ' + c.paused + ' · غير مفحوص ' + c.unknown + ' · غير متحقق مباشر ' + u;
+}
+function setHeader(text, partial, preview){
+  const pill = $('#checked');
+  pill.textContent = text;
+  pill.setAttribute('data-partial', partial ? '1' : '0');
+  pill.setAttribute('data-preview', preview ? '1' : '0');
+  setCounts();
+}
 function navInit(){
   const nav = $('#areas');
   nav.innerHTML = AREAS.map((a,i)=>'<button type="button" data-target="sec-'+a.id+'" aria-current="'+(i===0)+'">'+esc(a.label)+'</button>').join('');
@@ -290,44 +334,68 @@ function nowLabel(){
   return toAr(((h%12)||12)) + ':' + toAr(m) + ' ' + (h < 12 ? 'ص' : 'م');
 }
 async function probe(url){
+  // الفحص المباشر: «يعمل» بتتكتب بس لو المتصفح قرأ رد 2xx بنفسه.
   const ctl = new AbortController();
   const timer = setTimeout(function(){ ctl.abort(); }, TIMEOUT_MS);
   try{
     const r = await fetch(url, {method:'GET', cache:'no-store', signal:ctl.signal, redirect:'follow'});
     clearTimeout(timer);
-    if(r.ok) return {state:'ok', code:r.status, reason:''};
-    return {state:'paused', code:r.status, reason:'رد بكود ' + r.status};
+    if(r.ok) return {state:'ok', code:r.status, reason:'', src:'live', verified:true};
+    return {state:'paused', code:r.status, reason:'رد بكود ' + r.status, src:'live', verified:true};
   }catch(e){
     clearTimeout(timer);
-    if(e && e.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني'};
+    if(e && e.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني', src:'live', verified:true};
   }
+  // محاولة no-cors: الرد بيرجع «مبهم» (opaque). بتثبت إن الطلب عدّى من غير خط شبكة،
+  // ومش بتقرأ الكود ولا المحتوى، ومش بتثبت إن الصفحة شغالة. فمش دليل نجاح وبتتحسب «غير مفحوص» دايمًا.
   const ctl2 = new AbortController();
   const timer2 = setTimeout(function(){ ctl2.abort(); }, TIMEOUT_MS);
   try{
     await fetch(url, {mode:'no-cors', cache:'no-store', signal:ctl2.signal});
     clearTimeout(timer2);
-    return {state:'unchecked', reason:'السيرفر رد، والمتصفح مش مسموح له يقرأ الحالة'};
+    return {state:'unchecked', reason:'الطلب وصل، لكن المتصفح مش مسموح له يقرأ الكود ولا المحتوى (CORS). ده مش دليل إن الصفحة شغالة.', src:'cors', verified:false};
   }catch(e2){
     clearTimeout(timer2);
-    if(e2 && e2.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني'};
-    return {state:'paused', reason:'تعذّر الوصول'};
+    if(e2 && e2.name === 'AbortError') return {state:'paused', reason:'مفيش رد خلال ٤ ثواني', src:'live', verified:true};
+    return {state:'paused', reason:'تعذّر الوصول', src:'live', verified:true};
   }
 }
 async function checkAll(){
+  const token = ++runToken;
+  if(document.body.classList.contains('preview')) return;   // المعاينة ما بتتفحصش وما بتتكتبش
   const items = SURFACES.filter(s=>!s.off);
   let i = 0;
-  $('#checked').textContent = 'بيفحص…';
+  const storedNow = items.filter(function(s){ return STATUS[s.id] && STATUS[s.id].src === 'stored'; }).length;
+  setHeader(storedNow ? ('بيفحص… · ' + toAr(storedNow) + ' حالة محفوظة') : 'بيفحص…', storedNow > 0, false);
   async function lane(){
     while(i < items.length){
+      if(token !== runToken) return;
       const s = items[i++];
       const r = await probe(s.url);
-      STATUS[s.id] = r;
-      if(document.body.classList.contains('preview')) return;
+      if(token !== runToken) return;                                  // فحص اتلغى (فحص جديد أو معاينة)
+      if(document.body.classList.contains('preview')) return;          // المعاينة ما تتكتبش بحالة حقيقية
+      if(r.verified){
+        STATUS[s.id] = r;
+        SNAPSHOT[s.id] = r;
+        UNVERIFIED.delete(s.id);
+      }else{
+        const known = SNAPSHOT[s.id];
+        UNVERIFIED.add(s.id);
+        STATUS[s.id] = known
+          ? {state:known.state, reason:(known.reason ? known.reason + ' · ' : '') + 'تعذّر التحقق المباشر دلوقتي (CORS)، والحالة المعروضة محفوظة من status.json' + (known.at ? ' بتاريخ ' + known.at : ''), src:'stored', lastOk:known.lastOk, retry:known.retry}
+          : r;
+      }
       paint();
     }
   }
   await Promise.all([lane(), lane(), lane(), lane(), lane()]);
-  $('#checked').textContent = 'آخر فحص: ' + nowLabel();
+  if(token !== runToken) return;
+  if(document.body.classList.contains('preview')) return;
+  const c = counts();
+  const text = summaryLine(nowLabel());
+  const partial = c.unknown > 0 || UNVERIFIED.size > 0;
+  setHeader(text, partial, false);
+  lastHeader = {kind:'live', text:text, partial:partial};
 }
 async function loadStatus(){
   try{
@@ -337,25 +405,52 @@ async function loadStatus(){
     clearTimeout(t);
     if(!r.ok) throw new Error('no status');
     const j = await r.json();
-    Object.keys(j.surfaces||{}).forEach(function(id){ STATUS[id] = j.surfaces[id]; REAL[id] = j.surfaces[id]; });
-    if(j.checkedAt) $('#checked').textContent = 'آخر فحص: ' + j.checkedAt;
-    paint();
+    const pv = document.body.classList.contains('preview');
+    let n = 0;
+    Object.keys(j.surfaces||{}).forEach(function(id){
+      const v = j.surfaces[id] || {};
+      const e = {state:v.state||'unchecked', reason:v.reason||'', lastOk:v.lastOk, retry:v.retry, src:'stored', at:j.checkedAt||''};
+      SNAPSHOT[id] = e; n++;
+      UNVERIFIED.add(id);
+      if(!pv) STATUS[id] = e;
+    });
+    if(n){
+      const text = 'حالة محفوظة · ' + (j.checkedAt || 'وقت غير معروف');
+      lastHeader = {kind:'stored', text:text, partial:true};
+      if(!pv) setHeader(text, true, false);
+    }
+    if(!pv) paint();
   }catch(e){
     /* مفيش ملف حالة من السيرفر، فبنفحص من المتصفح */
   }
 }
 function previewInit(){
   const btn = $('#previewBtn');
-  btn.addEventListener('click', ()=>{
+  const recheck = $('#recheck');
+  btn.addEventListener('click', function(){
     const on = btn.getAttribute('aria-pressed')!=='true';
     btn.setAttribute('aria-pressed', String(on));
     document.body.classList.toggle('preview', on);
-    Object.keys(STATUS).forEach(k=>delete STATUS[k]);
-    if(on){ Object.assign(STATUS, DEMO); } else { Object.assign(STATUS, REAL); }
-    paint();
-    $('#statusNote').textContent = on
-      ? 'وضع المعاينة شغال. الحالات اللي تحت مش حقيقية.'
-      : 'الحالة لسه مش موصولة بمصدر حقيقي، فكل الكروت مكتوب عليها «غير مفحوص». مفيش رقم أو حالة مخترعة.';
+    if(on){
+      runToken++;                                   // بنلغي أي فحص شغال عشان ما يكتبش فوق المعاينة
+      recheck.disabled = true;
+      Object.keys(STATUS).forEach(k=>delete STATUS[k]);
+      Object.assign(STATUS, DEMO);
+      paint();
+      setHeader('وضع المعاينة · الحالات مش حقيقية', false, true);
+    }else{
+      recheck.disabled = false;
+      Object.keys(STATUS).forEach(k=>delete STATUS[k]);
+      Object.assign(STATUS, SNAPSHOT);               // آخر حالة موثّقة، مش تخمين
+      paint();
+      if(Object.keys(SNAPSHOT).length){
+        const c = counts();
+        setHeader(lastHeader ? lastHeader.text : summaryLine(nowLabel()), (lastHeader ? lastHeader.partial : true) || c.unknown > 0 || UNVERIFIED.size > 0, false);
+      }else{
+        setHeader('الحالة: غير موصولة', false, false);
+        checkAll();
+      }
+    }
   });
 }
 navInit();
