@@ -73,6 +73,26 @@ No deployed edge function calls either one: a scan of all 41 deployed bundles fi
 
 So flipping the gateway check does not break a call path that exists in the evidence. The residual risk is a caller outside the repository (a saved browser tab with an old build, a script, a bookmarklet) that sends only the anon key; such a call would go from 200 to 401.
 
+
+## What was verified locally for the config change (2026-12-16)
+
+1. **The file parses and the blocks are correct.** `supabase/config.toml` parses as TOML with 8 `[functions.*]` blocks and no duplicate keys; `zoz-ad-studio` and `zoz-video-provider-connect` both read back `verify_jwt = true`.
+2. **Both functions already require the owner session in code**, so the gateway check cannot break a caller that works today:
+   - `zoz-ad-studio` line 25 calls `/auth/v1/user`; line 31 rejects anything whose id is missing, whose email differs from the owner, or whose email is unconfirmed.
+   - `zoz-video-provider-connect` line 12 calls `/auth/v1/user`; line 15 returns `Only the confirmed ZOZ owner can connect…` for the same three conditions.
+   A request that succeeds today carries a valid owner session. The gateway accepts a valid JWT and passes it through; the code path after it is unchanged.
+3. **Every caller in this repository sends the owner's access token** (`grep -n "Bearer '+session.access_token"`):
+   - `channel-control.html:801` and `:840` — the two `zoz-video-provider-connect` calls
+   - `channel-control.html:2689` and `:2700` — the two `zoz-ad-studio` calls
+   - `video-provider-connect.html:45` — the standalone connect page
+   No deployed edge function calls either one (scan of all 41 bundles).
+
+**What cannot be proven before a deploy:** that the gateway actually rejects a missing or invalid JWT for these two slugs (the per-function setting could be overridden in the dashboard), and that no caller outside this repository exists.
+
+**How a break would show up:** the gateway's own 401 body (a `msg`/`message` JSON from the platform) instead of the function's `{"ok":false,...}` body. Visible in the browser network tab on the panel; the owner's first sign is the Ad Studio generate button or the Hugging Face connect card returning an error.
+
+**Rollback:** delete the two blocks, redeploy the two functions, roughly two to three minutes, no data, schema or secret touched.
+
 ## How this was verified
 
 - Deployment facts: Management API function list (version, `verify_jwt`, `ezbr_sha256`, update time).
