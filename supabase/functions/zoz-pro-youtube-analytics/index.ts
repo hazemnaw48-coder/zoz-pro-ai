@@ -24,7 +24,11 @@ const GOOGLE_CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") || "";
 const VIDIQ_MCP_API_KEY = Deno.env.get("VIDIQ_MCP_API_KEY") || "";
 const OWNER_EMAIL = (Deno.env.get("ZOZ_OWNER_EMAIL") || "hazemnaw48@gmail.com").trim().toLowerCase();
 // Internal scheduler credential is limited to the automation and sync actions below.
-const INTERNAL_ALLOWED_ACTIONS = ["autopilot_run","live_monitor_run","autopilot_handoff","internal_validate","analytics","videos","video_analytics","save_snapshot","managed_channel_sync","managed_channel_calendar_generate","studio_generate"];
+// Internal scheduler credential: only the actions that a scheduled caller actually uses.
+// Callers in the evidence (2026-12-16): cron job 6 -> autopilot_run, cron job 7 -> live_monitor_run,
+// zoz-company-agent -> studio_generate, zoz-pro-agent -> managed_channel_sync,
+// managed_channel_calendar_generate, studio_generate. Everything else needs an owner session.
+const INTERNAL_ALLOWED_ACTIONS = ["autopilot_run","live_monitor_run","studio_generate","managed_channel_sync","managed_channel_calendar_generate"];
 const SELF = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-analytics";
 const CALLBACK_URL = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-oauth-callback";
 const CHANNEL_ID = "UCIael48cvwPG3gKj--c7HKw";
@@ -1492,7 +1496,7 @@ Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (req.method !== "POST") return fail("Use POST. OAuth callback is handled by the separate callback function.", 405);
   const action=url.searchParams.get("action")||"";
-  if (action && !INTERNAL_ALLOWED_ACTIONS.includes(action) && await isInternalCaller(req)) return fail("Internal scheduler credential is limited to the automation actions.", 403);
+  if (!INTERNAL_ALLOWED_ACTIONS.includes(action) && await isInternalCaller(req)) return fail("Internal scheduler credential is limited to the automation actions.", 403);
   if (action === "internal_validate") {
     const u = await owner(req);
     return u ? json({ok:true}) : fail("Internal automation authentication failed.",401);
@@ -1503,6 +1507,8 @@ Deno.serve(async (req: Request) => {
   const intakeActions=["intake_create","intake_signed_part","intake_upload_part","intake_part_done","intake_finalize","intake_status","intake_list","intake_review","intake_source_create","intake_source_list","intake_source_revoke","intake_vidiq_import","intake_start_youtube","intake_youtube_part","intake_check_processing","intake_publish","intake_archive"];
   let u=await owner(req);
   if(!u && intakeActions.includes(action))u=await intakeAuth(req);
+  // The intake token is a third credential path and is limited to the intake actions.
+  if(!u && (req.headers.get("x-zoz-intake-token")||""))return fail("The intake token is limited to the intake actions.",403);
   if(!u)return fail("Owner authentication or a valid approved-center token is required.",401);
   if(action==="ai_status"){const keys=[["zoz_pro_primary","GEMINI_API_KEY"],["zoz_now","GEMINI_API_KEY_ZOZ_NOW"],["zoz_manager","GEMINI_API_KEY_ZOZ_MANAGER"],["zoz_hazem","GEMINI_API_KEY_ZOZ_HAZEM"]].filter(([slot,name])=>Boolean(Deno.env.get(name)));return json({ok:true,claude_configured:Boolean(Deno.env.get("ANTHROPIC_API_KEY")||Deno.env.get("CLAUDE_API_KEY")),gemini_configured:keys.length>0,gemini_available_keys_count:keys.length,gemini_key_slots:keys.map(([slot])=>slot),gemini_model:"gemini-3.5-flash-lite",fallback:"local-template",note:"الأسماء فقط؛ لا تُعرض قيم الأسرار. تُجرّب المفاتيح بالتتابع عند فشل الطلب."});}
   if(action==="managed_channels")return await listManagedChannels(u);
