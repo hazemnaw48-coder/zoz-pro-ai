@@ -1,0 +1,12 @@
+{
+  "name": "مركز المحتوى",
+  "short_name": "مركز المحتوى",
+  "start_url": "./channel-control.html",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101827",
+  "theme_color": "#101827",
+  "icons": [
+    { "src": "./zoz-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
