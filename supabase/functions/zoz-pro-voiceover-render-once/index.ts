@@ -9,24 +9,18 @@ const ALLOWED_ACTION="render_once";
 const PUBLISHABLE_KEY=Deno.env.get("SUPABASE_PUBLISHABLE_KEY")||Deno.env.get("SUPABASE_ANON_KEY")||"";
 const OWNER_EMAIL="hazemnaw48@gmail.com";
 // Authentication runs before any provider call, storage read or signed URL.
+// Owner session only: the internal scheduler credential is not accepted here (owner decision, 2026-12-16).
 async function authorize(req:Request):Promise<boolean>{
  const token=(req.headers.get("authorization")||"").replace(/^Bearer\s+/i,"").trim();
- if(token&&PUBLISHABLE_KEY){
-  try{
-   const r=await fetch(BASE+"/auth/v1/user",{headers:{apikey:PUBLISHABLE_KEY,authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});
-   if(r.ok){const u=await r.json().catch(()=>null);if(u?.id&&String(u.email||"").toLowerCase()===OWNER_EMAIL&&u.email_confirmed_at)return true;}
-  }catch{}
- }
- const internal=req.headers.get("x-zoz-autopilot-token")||"";
- if(internal&&SERVICE){
-  try{
-   const r=await fetch(BASE+"/rest/v1/rpc/zoz_check_autopilot_secret",{method:"POST",headers:{apikey:SERVICE,authorization:SERVICE.startsWith("sb_secret_")?"":"Bearer "+SERVICE,"content-type":"application/json"},body:JSON.stringify({p_token:internal}),signal:AbortSignal.timeout(10000)});
-   if(r.ok){const v=await r.json().catch(()=>null);if(v===true)return true;}
-  }catch{}
- }
- return false;
+ if(!token||!PUBLISHABLE_KEY)return false;
+ try{
+  const r=await fetch(BASE+"/auth/v1/user",{headers:{apikey:PUBLISHABLE_KEY,authorization:"Bearer "+token},signal:AbortSignal.timeout(10000)});
+  if(!r.ok)return false;
+  const u=await r.json().catch(()=>null);
+  return Boolean(u?.id&&String(u.email||"").toLowerCase()===OWNER_EMAIL&&u.email_confirmed_at);
+ }catch{return false}
 }
-function json(x:unknown,s=200){return new Response(JSON.stringify(x),{status:s,headers:{"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type, authorization, apikey, x-zoz-autopilot-token","access-control-allow-methods":"POST,OPTIONS"}});}
+function json(x:unknown,s=200){return new Response(JSON.stringify(x),{status:s,headers:{"content-type":"application/json","cache-control":"no-store","access-control-allow-origin":"*","access-control-allow-headers":"content-type, authorization, apikey","access-control-allow-methods":"POST,OPTIONS"}});}
 async function sign(){const p=PATH.split("/").map(encodeURIComponent).join("/");const r=await fetch(BASE+"/storage/v1/object/sign/"+BUCKET+"/"+p,{method:"POST",headers:{apikey:SERVICE,authorization:SERVICE.startsWith("sb_secret_")?"":"Bearer "+SERVICE,"content-type":"application/json"},body:JSON.stringify({expiresIn:86400})});const d=await r.json().catch(()=>({}));if(!r.ok||!d.signedURL)throw new Error("signed url failed "+r.status);return d.signedURL.startsWith("http")?d.signedURL:BASE+d.signedURL;}
 Deno.serve(async(req:Request)=>{
  if(req.method==="OPTIONS")return json({ok:true});
@@ -36,8 +30,8 @@ Deno.serve(async(req:Request)=>{
  const requestUrl=new URL(req.url);
  if(!requestUrl.pathname.replace(/\/+$/,"").endsWith("/zoz-pro-voiceover-render-once"))return json({ok:false,error:"Unknown route."},404);
  const requestedBody=await req.json().catch(()=>null);
- const requestedAction=requestedBody&&typeof requestedBody==="object"&&typeof requestedBody.action==="string"?requestedBody.action:ALLOWED_ACTION;
- if(requestedAction!==ALLOWED_ACTION)return json({ok:false,error:"Unsupported action."},400);
+ if(!requestedBody||typeof requestedBody!=="object"||Array.isArray(requestedBody)||typeof (requestedBody as any).action!=="string")return json({ok:false,error:"A JSON body with an explicit action is required."},400);
+ if((requestedBody as any).action!==ALLOWED_ACTION)return json({ok:false,error:"Unsupported action."},400);
  try{
   const p=PATH.split("/").map(encodeURIComponent).join("/");
   const head=await fetch(BASE+"/storage/v1/object/"+BUCKET+"/"+p,{method:"HEAD",headers:{apikey:SERVICE,authorization:SERVICE.startsWith("sb_secret_")?"":"Bearer "+SERVICE}});
