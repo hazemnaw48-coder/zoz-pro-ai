@@ -10,3 +10,7 @@ An auth gate runs before the storage HEAD check, before any Gemini text-to-speec
 - the internal scheduler credential `x-zoz-autopilot-token` validated through `zoz_check_autopilot_secret`.
 
 Without one of those the request returns 401 with no provider call and no URL. Authorized behaviour is unchanged.
+
+## Decision record (2026-12-16, owner)
+
+The internal scheduler path (`x-zoz-autopilot-token`) stays. No caller of this function is known, so removing a credential path before proving nobody uses it could break an unattended job. The gate is enough: anonymous access is closed, and the scheduler credential is checked server-side through `zoz_check_autopilot_secret`.
