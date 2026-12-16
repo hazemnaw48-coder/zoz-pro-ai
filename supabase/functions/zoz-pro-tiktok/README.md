@@ -4,6 +4,6 @@ Source reconstructed from the deployed production bundle (project `oxyzxbkwhafza
 
 ## Patch in this branch
 
-The internal-worker credential (`x-zoz-autopilot-token`, validated through `zoz_check_autopilot_secret`) previously authenticated as the owner for every action. It is now limited to `analytics` (the read-only display-API sync). `start`, `accounts`, `assets`, `upload_inbox` and `upload_status` require an owner session.
+The internal-worker credential (`x-zoz-autopilot-token`, validated through `zoz_check_autopilot_secret`) previously authenticated as the owner for every action. The internal worker is now refused entirely: `INTERNAL_ALLOWED_ACTIONS` is empty, so every action (`start`, `analytics`, `accounts`, `assets`, `upload_inbox`, `upload_status`) requires an owner session, and any request carrying a secret that `zoz_check_autopilot_secret` accepts gets 403.
 
-Allowed actions for the internal worker are listed in `INTERNAL_ALLOWED_ACTIONS`. Owner-session behaviour is unchanged.
+Owner-session behaviour is unchanged. Nothing in the project calls this function on a schedule: the 15-minute TikTok snapshots are written by `zoz-pro-agent` (see `DEPLOY.md`).

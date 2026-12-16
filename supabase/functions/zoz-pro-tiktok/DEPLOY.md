@@ -1,25 +1,51 @@
 # Deploy and rollback
 
+## Current production state
+
+`zoz-pro-tiktok` is **v20** (`ezbr_sha256` `cdd489623d484f60df2dc637d966698b29fc1174da7c0f45477ff39fd9ac27df`, deployed 2026-12-16 12:13:46Z from commit `4c934b1e`). v20 keeps `analytics` open to the internal secret.
+
+This branch is now stricter than v20: `INTERNAL_ALLOWED_ACTIONS` is empty, so every action requires an owner session and any request carrying a valid internal secret gets 403. Deploying it is a separate owner decision and a new version.
+
 ## Deploy (owner approval required)
 
-1. Confirm the 15-minute analytics sync caller sends `x-zoz-autopilot-token`; `analytics` is the only action kept open for it.
-2. Redeploy `zoz-pro-tiktok` from this folder. Current production version: v19 (`ezbr_sha256` `7ede1101627b47656c44fd61aef93aec1e869b2463ec67fd519ca38d8b3f9699`).
-3. Keep `verify_jwt = false`: the internal scheduler path carries no JWT.
-4. No secrets, schema or dashboard setting change.
+1. Redeploy `zoz-pro-tiktok` from this folder.
+2. Keep `verify_jwt = false`: the owner session is a bearer token checked in code, and the gateway stays off exactly as in v20. Turning it on would change behaviour for the panel's session calls and was not approved.
+3. No secrets, schema or dashboard setting change.
 
 ## Post-deploy checks
 
-- `action=analytics` with the scheduler credential returns the same shape as before and a new snapshot row appears within 15 minutes.
-- `action=accounts` with the scheduler credential returns 403.
-- `action=accounts` with the owner session still returns 200.
+- `action=accounts` with the owner session returns 200 and the connected accounts.
+- `action=analytics` with the owner session returns the same shape as before; the snapshots themselves come from `zoz-pro-agent`, not from this function, so a new row is not evidence about this path.
+- `action=accounts` with the internal secret returns 403.
+- No authentication returns 401.
 
 ## Rollback
 
-Redeploy the previous bundle (v19) from the dashboard. No data or schema change is involved; the only behavioural difference is the internal action allowlist.
+Redeploy v20 (`ezbr_sha256` `cdd489623d484f60df2dc637d966698b29fc1174da7c0f45477ff39fd9ac27df`) from the dashboard, or `4c934b1e` from this repository. No data or schema change is involved; the only behavioural difference is the internal action allowlist.
 
 ## Where the rollback plan lives
 
 The pull-request description could not be updated: the available GitHub token is scoped to Contents + Workflows and returns `403 Resource not accessible by personal access token` on the pulls endpoint. This file is the deploy and rollback record for the branch (owner decision, 2026-12-16: no new token is requested for this).
+
+## Test results (2026-12-16, isolated harness, mock Supabase)
+
+Eleven cases, run against the v20 source and this branch. Mocked endpoints: `/auth/v1/user`, `zoz_check_autopilot_secret`, `zoz_internal_owner_id`, `zoz_pro_tiktok_get_app_credentials`, the channel and intake tables.
+
+| Case | v20 | This branch |
+|---|---|---|
+| no headers / `analytics` | 401 | 401 |
+| stranger session / `accounts` | 401 | 401 |
+| owner session / `analytics` | 409 (mock account not authorized) | 409 (same path) |
+| owner session / `accounts` | 200 | 200 |
+| internal secret / `analytics` | 409 (allowed, reached the handler) | **403** |
+| internal secret / `accounts` | 200 | **403** |
+| internal secret / `assets` | 200 | **403** |
+| internal secret / `start` | 200 | **403** |
+| internal secret / `upload_inbox` | 400 | **403** |
+| internal secret / `upload_status` | 400 | **403** |
+| invalid internal secret / `analytics` | 401 | 401 |
+
+An invalid internal secret falls through to owner authentication and returns 401, not 403: the 403 is specific to a secret that `zoz_check_autopilot_secret` accepts.
 
 ## Caller identified (2026-12-16, corrected)
 

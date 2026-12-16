@@ -2,8 +2,9 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 const SUPABASE_URL=Deno.env.get("SUPABASE_URL")||"";
 const SERVICE_KEY=Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")||Deno.env.get("SUPABASE_SECRET_KEY")||"";
 const OWNER_EMAIL=(Deno.env.get("ZOZ_OWNER_EMAIL")||"hazemnaw48@gmail.com").toLowerCase();
-// Internal (scheduled worker) callers are limited to the read-only analytics sync.
-const INTERNAL_ALLOWED_ACTIONS=["analytics"];
+// Internal (scheduled worker) callers are not accepted: every action requires an owner session.
+// The list stays empty on purpose, so any request that carries a valid internal secret is refused.
+const INTERNAL_ALLOWED_ACTIONS:string[]=[];
 const TIKTOK_CLIENT_KEY=Deno.env.get("TIKTOK_CLIENT_KEY")||"";
 const TIKTOK_CLIENT_SECRET=Deno.env.get("TIKTOK_CLIENT_SECRET")||"";
 const BASE=SUPABASE_URL+"/functions/v1/zoz-pro-tiktok";
@@ -212,4 +213,4 @@ async function checkUploadStatus(req:Request){
  return out({ok:true,upload_id:uploadId,slot_key:rec.slot_key,intake_asset_id:rec.intake_asset_id,tiktok_publish_id:rec.tiktok_publish_id,tiktok_status:status,fail_reason:result.data?.fail_reason||null,uploaded_bytes:result.data?.uploaded_bytes??null,publicaly_available_post_id:result.data?.publicaly_available_post_id||[],checked_at:new Date().toISOString()});
 }
 
-Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return out({ok:true});const url=new URL(req.url);try{if(req.method==="GET"&&url.pathname.endsWith("/callback"))return await callback(req);if(req.method==="POST"){const b=await req.clone().json().catch(()=>({}));const action=String(b.action||"");if(action&&!INTERNAL_ALLOWED_ACTIONS.includes(action)&&await isInternalCaller(req))return out({ok:false,error:"Internal worker is restricted to the analytics action."},403);if(b.action==="start")return await start(req);if(b.action==="upload_status")return await checkUploadStatus(req);if(b.action==="analytics")return await analytics(req);if(b.action==="accounts")return await accountRows(req);if(b.action==="assets")return await listInboxAssets(req);if(b.action==="upload_inbox")return await uploadInbox(req)}return out({ok:false,error:"Use POST action=start or action=analytics; OAuth callback is GET."},404)}catch(e){return out({ok:false,error:e instanceof Error?e.message:"TikTok integration error."},500)}});
+Deno.serve(async(req:Request)=>{if(req.method==="OPTIONS")return out({ok:true});const url=new URL(req.url);try{if(req.method==="GET"&&url.pathname.endsWith("/callback"))return await callback(req);if(req.method==="POST"){const b=await req.clone().json().catch(()=>({}));const action=String(b.action||"");if(!INTERNAL_ALLOWED_ACTIONS.includes(action)&&await isInternalCaller(req))return out({ok:false,error:"Internal worker credentials are not accepted by this function."},403);if(b.action==="start")return await start(req);if(b.action==="upload_status")return await checkUploadStatus(req);if(b.action==="analytics")return await analytics(req);if(b.action==="accounts")return await accountRows(req);if(b.action==="assets")return await listInboxAssets(req);if(b.action==="upload_inbox")return await uploadInbox(req)}return out({ok:false,error:"Use POST action=start or action=analytics; OAuth callback is GET."},404)}catch(e){return out({ok:false,error:e instanceof Error?e.message:"TikTok integration error."},500)}});
