@@ -17,3 +17,13 @@ verify_jwt = false
 
 [functions.zoz-whatsapp-control]
 verify_jwt = false
+
+# Owner-session-only functions: the panel always sends the owner's access token,
+# so gateway JWT verification is safe for them. Functions with a paired-device
+# path (zoz-pro-voiceover, zoz-pro-device-agent) stay at verify_jwt = false
+# because device callers carry x-zoz-device-token, not a user JWT.
+[functions.zoz-ad-studio]
+verify_jwt = true
+
+[functions.zoz-video-provider-connect]
+verify_jwt = true
