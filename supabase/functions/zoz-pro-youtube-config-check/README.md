@@ -36,6 +36,23 @@ So gateway verification closes anonymous access without breaking a call path tha
 
 Remove the `[functions.zoz-pro-youtube-config-check]` block and redeploy, which restores `verify_jwt = false`. No data or schema change is involved.
 
+
+## What was verified locally (2026-12-16)
+
+1. **The file parses and the block is correct.** `supabase/config.toml` parses as TOML with 7 `[functions.*]` blocks and no duplicate keys; `zoz-pro-youtube-config-check` reads back `verify_jwt = true`.
+2. **The function has no authentication in code.** The deployed bundle serves `GET` and returns the report to any caller; there is no `/auth/v1/user` call and no owner comparison anywhere in it. That is the reason for this branch: the gateway check would be the only gate.
+3. **No caller to protect.** Nothing in this repository references the function, no deployed edge function calls it, no `cron.job` entry targets it, and a GitHub-wide code search for the name returns zero results.
+
+**What cannot be proven before a deploy:** that the gateway actually rejects a missing or invalid JWT for this slug (the per-function setting could be overridden in the dashboard), and that no caller outside this repository exists.
+
+**How a break would show up:** a `GET` returns the platform's 401 body (a `msg`/`message` JSON) instead of the configuration report. There is no cron entry or panel page that would report it, so detection is manual: open the URL, expect 401.
+
+**Rollback:** delete the block and redeploy, roughly two to three minutes, no data, schema or secret touched.
+
+## Why there is no test in this branch
+
+`config.toml` is read by the deploy pipeline when the function is built; it is not code that runs inside the function, and there is no local emulation of the gateway's JWT check available here. The branch also contains no function source (the deployed bundle is the only copy), so there is nothing under test beyond the TOML file itself, which point 1 above checks.
+
 ## Note on the gateway check
 
 `verify_jwt = true` rejects a request with no JWT or with an invalid one. Any valid project JWT passes, including the publishable (anon) key used as a bearer token, so this removes anonymous visitors, not a determined caller holding the public key. Closing the endpoint for that caller means deleting it or adding an owner check in code; neither is part of this branch.
