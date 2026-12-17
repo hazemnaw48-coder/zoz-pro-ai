@@ -24,11 +24,17 @@ const GOOGLE_CLIENT_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") || "";
 const VIDIQ_MCP_API_KEY = Deno.env.get("VIDIQ_MCP_API_KEY") || "";
 const OWNER_EMAIL = (Deno.env.get("ZOZ_OWNER_EMAIL") || "hazemnaw48@gmail.com").trim().toLowerCase();
 // Internal scheduler credential is limited to the automation and sync actions below.
-// Internal scheduler credential: only the actions that a scheduled caller actually uses.
-// Callers in the evidence (2026-12-16): cron job 6 -> autopilot_run, cron job 7 -> live_monitor_run,
+// Internal scheduler credential: the actions a scheduled caller uses, plus the actions
+// runAutopilot calls on itself with the same credential (its call() helper at line ~1446 posts
+// to SELF with x-zoz-autopilot-token). Removing the self-called actions broke cron job 6 on
+// 2026-12-17 03:17Z, which is why they are back.
+// External callers: cron job 6 -> autopilot_run, cron job 7 -> live_monitor_run,
 // zoz-company-agent -> studio_generate, zoz-pro-agent -> managed_channel_sync,
-// managed_channel_calendar_generate, studio_generate. Everything else needs an owner session.
-const INTERNAL_ALLOWED_ACTIONS = ["autopilot_run","live_monitor_run","studio_generate","managed_channel_sync","managed_channel_calendar_generate"];
+// managed_channel_calendar_generate, studio_generate.
+// Self-calls from runAutopilot: analytics, videos, video_analytics, save_snapshot,
+// managed_channel_sync, managed_channel_calendar_generate, studio_generate.
+// Not used by anything, external or self: autopilot_handoff, internal_validate.
+const INTERNAL_ALLOWED_ACTIONS = ["autopilot_run","live_monitor_run","studio_generate","managed_channel_sync","managed_channel_calendar_generate","analytics","videos","video_analytics","save_snapshot"];
 const SELF = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-analytics";
 const CALLBACK_URL = SUPABASE_URL + "/functions/v1/zoz-pro-youtube-oauth-callback";
 const CHANNEL_ID = "UCIael48cvwPG3gKj--c7HKw";
