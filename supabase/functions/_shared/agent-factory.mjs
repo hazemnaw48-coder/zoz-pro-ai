@@ -18,7 +18,10 @@ export const FACTORY_VERSION = "1.0.0";
 export const DEFINITION_STATUS = {
   DRAFT: "draft",
   ACTIVE: "active",
-  REJECTED: "rejected"
+  REJECTED: "rejected",
+  // A revised definition is kept forever as the record of what was produced and run; it is never
+  // deleted, and never re-activated.
+  SUPERSEDED: "superseded"
 };
 export const AGENT_STATUS = { DRAFT: "draft", ACTIVE: "active" };
 export const ALLOWED_AUTONOMY = ["draft_only", "bounded_autonomy", "execute_reversible"];
@@ -63,7 +66,7 @@ function error(field, code, message_ar) {
 // Validates an Arabic creation request against the live catalog of departments/agents and the
 // skill snapshot. Returns every problem at once, each with an Arabic message, so the caller can
 // show them to a person instead of a raw database error.
-export function validateRequest(request, ctx) {
+export function validateRequest(request, ctx, options = {}) {
   const errors = [];
   const warnings = [];
   const catalog = ctx.catalog || {};
@@ -92,7 +95,7 @@ export function validateRequest(request, ctx) {
     errors.push(error("agent_key", "AGENT_KEY_REQUIRED", "معرّف الوكيل مطلوب (حروف إنجليزية صغيرة وأرقام وشرطة سفلية)."));
   } else if (!AGENT_KEY_RE.test(agentKey)) {
     errors.push(error("agent_key", "AGENT_KEY_INVALID", "معرّف الوكيل «" + agentKey + "» غير صالح: يجب أن يبدأ بحرف إنجليزي صغير ويحتوي حروفًا صغيرة وأرقامًا وشرطة سفلية فقط (٣ إلى ٤٠ حرفًا)."));
-  } else if (agents.some((a) => String(a.agent_key) === agentKey)) {
+  } else if (agents.some((a) => String(a.agent_key) === agentKey) && options.allowExistingAgentKey !== agentKey) {
     errors.push(error("agent_key", "AGENT_KEY_DUPLICATE", "يوجد وكيل مسجّل بالمعرّف «" + agentKey + "» بالفعل؛ اختر معرّفًا مختلفًا."));
   }
 
@@ -143,7 +146,7 @@ export function validateRequest(request, ctx) {
     warnings.push({
       field: "department_key",
       code: "DEPARTMENT_ALREADY_HAS_ACTIVE_AGENT",
-      message_ar: "القسم «" + deptKey + "» فيه وكيل نشط بالفعل (" + deptAgents.map((a) => a.agent_key).join("، ") + "). المحرك يوجّه المهام غير المعيَّنة إلى وكيل واحد فقط؛ سيبقى الوكيل الجديد draft حتى تقرر مكانه."
+      message_ar: "القسم «" + deptKey + "» فيه وكيل نشط بالفعل (" + deptAgents.map((a) => a.agent_key).join("، ") + "). المحرك يوجّه المهام غير المعيَّنة إلى وكيل واحد فقط، لذلك تُنشأ مهام الوكيل الجديد بإسناد صريح (assigned_agent_id)."
     });
   }
 
@@ -151,8 +154,8 @@ export function validateRequest(request, ctx) {
 }
 
 // Builds the immutable definition that will be registered: the normalized spec plus its hash.
-export async function buildDefinition(request, ctx) {
-  const validation = validateRequest(request, ctx);
+export async function buildDefinition(request, ctx, options = {}) {
+  const validation = validateRequest(request, ctx, options);
   if (!validation.ok) return { ok: false, errors: validation.errors, warnings: validation.warnings };
 
   const catalog = ctx.catalog || {};
@@ -234,6 +237,66 @@ export async function createAgent({ request, ctx, store }) {
     agent_key: agent.agent_key,
     department_key: built.spec.department_key,
     status: DEFINITION_STATUS.DRAFT,
+    spec_hash: built.spec_hash,
+    skill_hash: built.skill_hash,
+    skills: built.spec.skills,
+    warnings: built.warnings || []
+  };
+}
+
+// Revises a produced agent: a new definition version with its own hashes, the previous one kept
+// as `superseded` (never deleted), and the agent row left in draft until it is re-bound and
+// re-activated. The definition record is the audit trail of what was produced and run.
+export async function reviseAgent({ definition_id, request, ctx, store }) {
+  const previous = await store.getDefinition(definition_id);
+  if (!previous) {
+    return { ok: false, errors: [error("definition_id", "DEFINITION_NOT_FOUND", "لا يوجد تعريف وكيل بهذا المعرّف.")] };
+  }
+  if (previous.status === DEFINITION_STATUS.SUPERSEDED) {
+    return { ok: false, errors: [error("definition_id", "ALREADY_SUPERSEDED", "هذا التعريف مسحوب بنسخة أحدث؛ عدّل النسخة الحالية.")] };
+  }
+  if (previous.status === DEFINITION_STATUS.REJECTED) {
+    return { ok: false, errors: [error("definition_id", "DEFINITION_REJECTED", "هذا التعريف مرفوض ولا يُعدَّل؛ أنشئ طلبًا جديدًا.")] };
+  }
+  const built = await buildDefinition({ ...request, agent_key: previous.agent_key }, ctx, { allowExistingAgentKey: previous.agent_key });
+  if (!built.ok) return { ok: false, errors: built.errors, warnings: built.warnings || [] };
+
+  const next = await store.insertDefinition({
+    request_ar: built.spec.request_ar,
+    department_key: built.spec.department_key,
+    agent_key: previous.agent_key,
+    spec: built.spec,
+    spec_hash: built.spec_hash,
+    skill_hash: built.skill_hash,
+    skills: built.spec.skills,
+    status: DEFINITION_STATUS.DRAFT,
+    factory_version: FACTORY_VERSION,
+    version: Number(previous.version || 1) + 1,
+    supersedes: previous.id,
+    created_by: "agent-factory"
+  });
+  await store.updateDefinition(previous.id, { status: DEFINITION_STATUS.SUPERSEDED, superseded_by: next.id });
+  const agent = await store.getAgentById(previous.agent_id);
+  if (agent) {
+    await store.updateAgent(agent.id, {
+      name_ar: built.spec.agent.name_ar,
+      role_title: built.spec.agent.role_title,
+      mission: built.spec.agent.mission,
+      // The instruction hash changed, so the existing skill binding no longer matches: the agent
+      // goes back to draft until the binding is regenerated and the owner activates it again.
+      status: AGENT_STATUS.DRAFT
+    });
+  }
+  await store.updateDefinition(next.id, { agent_id: previous.agent_id });
+  return {
+    ok: true,
+    definition_id: next.id,
+    previous_definition_id: previous.id,
+    agent_id: previous.agent_id,
+    agent_key: previous.agent_key,
+    version: Number(previous.version || 1) + 1,
+    status: DEFINITION_STATUS.DRAFT,
+    agent_status: AGENT_STATUS.DRAFT,
     spec_hash: built.spec_hash,
     skill_hash: built.skill_hash,
     skills: built.spec.skills,

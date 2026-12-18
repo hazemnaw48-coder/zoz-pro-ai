@@ -106,7 +106,7 @@ const finishedAt = new Date().toISOString();
 
 const outDir = path.resolve(args.out || ".agent-factory/proof");
 await mkdir(outDir, { recursive: true });
-const sha256 = (text) => createHash("sha256").update(text).digest("hex");
+const sha256 = (value) => createHash("sha256").update(value).digest("hex");
 
 const taskRow = (db.tables.zoz_pro_company_tasks || [])[0] || {};
 const result = taskRow.result || payload.output || {};
@@ -128,14 +128,21 @@ const runRecord = {
   model_calls: modelCalls.filter((c) => typeof c === "object" && c.at),
   prompt_sha256: modelCalls.prompt ? createHash("sha256").update(modelCalls.prompt).digest("hex") : null,
   provider: result._provider || null,
-  output_sha256: sha256(outputJson),
-  deliverable_sha256: deliverable ? sha256(deliverable) : null,
-  deliverable_chars: deliverable.length
+  // Two distinct hashes, both computed from the bytes actually written to disk:
+  //  - output_sha256: the engine's raw JSON response file (what the engine returned)
+  //  - deliverable_sha256: the final saved deliverable file — this is the reference in the record
+  output_sha256: null,
+  deliverable_sha256: null,
+  deliverable_chars: deliverable.length,
+  hash_reference: "deliverable_sha256 is the reference for the saved output; output_sha256 is the raw engine response file"
 };
 
 await writeFile(path.join(outDir, "engine-response.json"), outputJson);
 if (modelCalls.prompt) await writeFile(path.join(outDir, "engine-prompt.txt"), modelCalls.prompt);
 if (deliverable) await writeFile(path.join(outDir, "deliverable.md"), deliverable);
+// Hash the files as written, not the in-memory strings.
+runRecord.output_sha256 = sha256(await readFile(path.join(outDir, "engine-response.json")));
+if (deliverable) runRecord.deliverable_sha256 = sha256(await readFile(path.join(outDir, "deliverable.md")));
 await writeFile(path.join(outDir, "run-record.json"), JSON.stringify(runRecord, null, 2));
 await writeFile(path.join(outDir, "db-calls.json"), JSON.stringify(db.log, null, 2));
 

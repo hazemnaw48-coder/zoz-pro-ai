@@ -7,7 +7,7 @@
 // Auth: verify_jwt is on. The caller must be the owner; the owner identity comes from the
 // verified JWT, never from the request body. Writes use the project service key inside this
 // function only — the key is never returned or accepted from a caller.
-import { createAgent, activateAgent, validateRequest, FACTORY_VERSION } from "../_shared/agent-factory.mjs";
+import { createAgent, activateAgent, reviseAgent, validateRequest, FACTORY_VERSION } from "../_shared/agent-factory.mjs";
 import { createSupabaseStore } from "../_shared/agent-factory-supabase-store.mjs";
 import { SKILLS_CATALOG } from "../_shared/skills.catalog.ts";
 
@@ -74,6 +74,7 @@ Deno.serve(async (req) => {
           agent_skills: SKILLS_CATALOG.agent_skills.length
         },
         writes: ["zoz_pro_company_agents (status=draft)", "zoz_pro_agent_definitions"],
+        department_policy: "a produced agent goes into an existing department; the factory is an internal capability, not a department",
         activation: "owner only, with approval_ref"
       });
     }
@@ -87,6 +88,12 @@ Deno.serve(async (req) => {
     if (action === "create") {
       const ctx = { catalog: SKILLS_CATALOG, departments: await store.listDepartments(), agents: await store.listAgents() };
       const result = await createAgent({ request: body.request || {}, ctx, store });
+      return reply(result, result.ok ? 200 : 422);
+    }
+
+    if (action === "revise") {
+      const ctx = { catalog: SKILLS_CATALOG, departments: await store.listDepartments(), agents: await store.listAgents() };
+      const result = await reviseAgent({ definition_id: String(body.definition_id || ""), request: body.request || {}, store, ctx });
       return reply(result, result.ok ? 200 : 422);
     }
 

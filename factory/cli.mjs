@@ -11,7 +11,7 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
-import { createAgent, activateAgent, validateRequest, sha256Hex, canonicalJson } from "../supabase/functions/_shared/agent-factory.mjs";
+import { createAgent, activateAgent, reviseAgent, validateRequest, sha256Hex, canonicalJson } from "../supabase/functions/_shared/agent-factory.mjs";
 import { createLocalStore } from "./local-store.mjs";
 
 const argv = process.argv.slice(2);
@@ -54,6 +54,13 @@ if (command === "create") {
 if (command === "validate") {
   const request = JSON.parse(await readFile(path.resolve(args.request), "utf8"));
   const result = validateRequest(request, await ctx());
+  console.log(JSON.stringify(result, null, 2));
+  process.exit(result.ok ? 0 : 1);
+}
+
+if (command === "revise") {
+  const request = JSON.parse(await readFile(path.resolve(args.request), "utf8"));
+  const result = await reviseAgent({ definition_id: args.definition, request, store, ctx: await ctx() });
   console.log(JSON.stringify(result, null, 2));
   process.exit(result.ok ? 0 : 1);
 }

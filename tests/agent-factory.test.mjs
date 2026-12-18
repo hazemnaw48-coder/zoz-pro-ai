@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFile, rm, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { createAgent, activateAgent, validateRequest, buildDefinition, sha256Hex, canonicalJson } from "../supabase/functions/_shared/agent-factory.mjs";
+import { createAgent, activateAgent, reviseAgent, validateRequest, buildDefinition, sha256Hex, canonicalJson } from "../supabase/functions/_shared/agent-factory.mjs";
 import { createLocalStore } from "../factory/local-store.mjs";
 
 const catalog = JSON.parse(await readFile(new URL("../supabase/functions/_shared/skills.catalog.json", import.meta.url), "utf8"));
@@ -193,4 +193,45 @@ test("the catalog snapshot matches the registry's own content hashes", async () 
     assert.equal(skill.content_sha256, skill.registry_content_sha256, "catalog hash drifted for " + skill.id);
   }
   assert.ok(catalog.source && catalog.source.repo && catalog.source.branch);
+});
+
+test("a revision adds a new version, keeps the old one as superseded, and re-drafts the agent", async () => {
+  const { store, dir } = await freshStore();
+  const v1 = await createAgent({ request: BASE_REQUEST, ctx: await ctxFor(store)(), store });
+  await activateAgent({ definition_id: v1.definition_id, approval_ref: "owner approval 2026-12-19 #r1", store, ctx: await ctxFor(store)() });
+
+  const revised = await reviseAgent({
+    definition_id: v1.definition_id,
+    request: { ...BASE_REQUEST, mission: BASE_REQUEST.mission + " عند اكتشاف مخالفة حرجة، صعّد فورًا إلى قسم العمليات واذكر الخطورة والإصلاح المطلوب." },
+    store,
+    ctx: await ctxFor(store)()
+  });
+  assert.equal(revised.ok, true, JSON.stringify(revised.errors));
+  assert.equal(revised.version, 2);
+  assert.notEqual(revised.spec_hash, v1.spec_hash, "a revision must change the spec hash");
+
+  const previous = await store.getDefinition(v1.definition_id);
+  assert.equal(previous.status, "superseded", "the previous definition is kept as superseded, never deleted");
+  assert.equal(previous.superseded_by, revised.definition_id);
+  assert.ok(previous.spec, "the superseded record keeps its full spec for audit");
+
+  const agent = await store.getAgentById(v1.agent_id);
+  assert.equal(agent.status, "draft", "a revised agent goes back to draft until re-bound and re-activated");
+  assert.match(agent.mission, /صعّد فورًا/);
+
+  const again = await reviseAgent({ definition_id: v1.definition_id, request: BASE_REQUEST, store, ctx: await ctxFor(store)() });
+  assert.equal(again.ok, false);
+  assert.ok(again.errors.some((e) => e.code === "ALREADY_SUPERSEDED"));
+  await rm(dir, { recursive: true, force: true });
+});
+
+test("a revision is validated like a new request", async () => {
+  const { store, dir } = await freshStore();
+  const v1 = await createAgent({ request: BASE_REQUEST, ctx: await ctxFor(store)(), store });
+  const bad = await reviseAgent({ definition_id: v1.definition_id, request: { ...BASE_REQUEST, mission: "قصير" }, store, ctx: await ctxFor(store)() });
+  assert.equal(bad.ok, false);
+  assert.ok(bad.errors.some((e) => e.code === "MISSION_TOO_SHORT"));
+  const previous = await store.getDefinition(v1.definition_id);
+  assert.equal(previous.status, "draft", "a refused revision must not supersede anything");
+  await rm(dir, { recursive: true, force: true });
 });
