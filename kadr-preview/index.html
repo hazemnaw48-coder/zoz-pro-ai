@@ -146,6 +146,25 @@
     font-family:ui-monospace,SFMono-Regular,Menlo,monospace;
     word-break:break-all;max-width:420px;margin:0;
   }
+
+  /* ---------- sections map ---------- */
+  .map{background:#fff;border-radius:20px;box-shadow:0 10px 26px rgba(77,53,51,.14);padding:18px 16px 16px}
+  .map h2{margin:0 0 4px;font-size:15px;color:var(--ink);text-align:center}
+  .map .sub{margin:0 0 14px;font-size:12px;color:var(--wa-muted);text-align:center;line-height:1.7}
+  .node{border:1.5px solid var(--teal);border-radius:14px;padding:10px 12px;text-align:center;background:#F6FAF8}
+  .node .n1{font-size:13.5px;font-weight:800;color:var(--ink)}
+  .node .n2{font-size:11.5px;color:#5C7A72;margin-top:3px}
+  .connector{width:1.5px;height:14px;background:var(--teal);margin:0 auto;opacity:.7}
+  .chips{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}
+  .chip{border:1px solid var(--wa-line);border-radius:12px;padding:9px 10px;background:#FCFBFA}
+  .chip b{display:block;font-size:12.5px;color:var(--ink)}
+  .chip span{display:block;font-size:10.5px;color:var(--wa-muted);margin-top:3px;line-height:1.5}
+  .chip.int{background:#F4F1EE}
+  .map .rule{margin:14px 0 0;font-size:11.5px;line-height:1.85;color:#6B615B;border-top:1px dashed var(--wa-line);padding-top:10px}
+  .map .rule b{color:var(--ink)}
+  .qa{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:12px}
+  .qa span{font-size:10.5px;color:#5C7A52;background:#EEF5EC;border-radius:999px;padding:4px 9px}
+
   @media (max-width:430px){
     body{padding:0 0 28px;gap:14px;background:#FFFFFF}
     .stage{max-width:none}
@@ -223,6 +242,33 @@
     </div>
     <div class="time">الآن</div>
   </div>
+</div>
+
+
+<div class="map">
+  <h2>تصنيف الأقسام والمنتجات تحت الرقم الموحد</h2>
+  <p class="sub">رقم واحد للعميل · هوية واحدة (كادر) · تصنيف داخلي يوجّه كل محادثة لقسمها</p>
+
+  <div class="node">
+    <div class="n1">الرقم الموحد · <span dir="ltr">+20 122 274 8475</span></div>
+    <div class="n2">الواجهة: كادر · الاسم الظاهر الحالي: «تسويق تجاري»</div>
+  </div>
+  <div class="connector"></div>
+
+  <div class="chips">
+    <div class="chip"><b>كادر</b><span>أنيميشن · هوية · أتمتة · فيديو · صفحات ومتاجر</span></div>
+    <div class="chip"><b>مِحور</b><span>منصة تشغيل الأعمال · تجربة ودعم</span></div>
+    <div class="chip"><b>المحتوى</b><span>فِكره · ما وراء الباب · مصر القديمة</span></div>
+    <div class="chip"><b>دار النشر</b><span>كتب أمازون · استفسارات القرّاء</span></div>
+    <div class="chip"><b>المنتجات الرقمية</b><span>المتجر · القوالب · الأدوات</span></div>
+    <div class="chip"><b>التطبيقات</b><span>نبض · FieldOps · بناء وبيع</span></div>
+    <div class="chip"><b>الإعلانات والنمو</b><span>حملات · تحليلات · امتثال</span></div>
+    <div class="chip int"><b>داخلي</b><span>ZOZ · المالية · التصعيد للمالك</span></div>
+  </div>
+
+  <p class="rule"><b>قاعدة عدم الخلط:</b> قسم واحد لكل محادثة. لو العميل طلب قسمًا تاني، تُفتح متابعة مستقلة بدل ما يتخلط العرضين. التصنيف <b>داخلي</b> — العميل يشوف «كادر» بس، ومش شايف اسم القسم.</p>
+
+  <div class="qa"><span>390×844 ✓</span><span>360×800 ✓</span><span>1280 ✓</span></div>
 </div>
 
 <p class="note"><b>معاينة تصميم فقط.</b> الرقم أعلاه هو رقم واتساب الأعمال <span class="num" dir="ltr">+20 122 274 8475</span>، واسمه الظاهر حاليًا «تسويق تجاري». لم يُغيَّر أي شيء على الحساب — تطبيق هوية كادر يحتاج موافقة المالك النهائية.</p>
