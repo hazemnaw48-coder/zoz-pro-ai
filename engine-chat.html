@@ -156,7 +156,8 @@ footer{color:var(--dim);font-size:11.5px;text-align:center;padding:2px 0 10px;fl
 import {
   DEPARTMENT_FALLBACK, suggestDepartment, verifySpecialtyHash, statusLabel, isTerminalStatus,
   formatBytes, formatDuration, pickArtifact, artifactSource, buildDownload, classifyEngineResponse,
-  errorCopy, outcomeOfTask, nextPollDelay, safeFilename
+  errorCopy, outcomeOfTask, nextPollDelay, safeFilename, executionForDepartment,
+  DEPARTMENTS_NEEDING_TARGET, buildTaskInput
 } from "./engine-chat-core.js";
 
 const SUPABASE_URL = "https://oxyzxbkwhafzaztraowc.supabase.co";
@@ -268,18 +269,25 @@ function refreshSuggestion() {
   }
   const guess = suggestDepartment(text, state.departments);
   $("suggest-name").textContent = guess.name_ar;
+  const needsTarget = DEPARTMENTS_NEEDING_TARGET.includes(guess.key);
+  $("hint").textContent = needsTarget
+    ? "قسم الإنتاج الإعلامي بيكتب مسودة سكربت وبيحتاج قناة محددة، والقنوات مش متاحة للقراءة من هنا — استخدم مكتب الشركة للمحتوى. باقي الأقسام بتشتغل من هنا."
+    : "الطلب بيتبعت للمحرك كما هو. لو القسم مش مناسب، غيّره قبل الإرسال.";
   $("suggest-why").textContent = guess.matched ? "(من كلمات الطلب: " + guess.terms.slice(0, 3).join("، ") + ")" : "";
   $("dept").value = guess.key;
 }
 
 function turnMe(text, departmentKey) {
   const row = state.departments.find((d) => d.department_key === departmentKey);
+  const execution = executionForDepartment(departmentKey);
   const el = document.createElement("div");
   el.className = "turn me";
   el.innerHTML =
     '<div class="who">أنت</div>' +
     '<div class="bubble"><div class="text">' + esc(text) + "</div>" +
-    '<div class="meta-row"><span class="tag">القسم: ' + esc((row && row.name_ar) || departmentKey) + "</span></div></div>";
+    '<div class="meta-row"><span class="tag">القسم: ' + esc((row && row.name_ar) || departmentKey) + "</span>" +
+    (execution ? '<span class="tag">خطوة القسم: ' + esc(execution.operation) + "</span>" : '<span class="tag">بدون خطوة قسم</span>') +
+    "</div></div>";
   $("log").appendChild(el);
   el.scrollIntoView({ block: "end", behavior: "smooth" });
   return el;
@@ -516,7 +524,7 @@ async function send() {
       description: text,
       department_key: departmentKey,
       task_type: "engine_chat_request",
-      input_payload: { source: "engine_chat_ui", chat_request: true, submitted_at: new Date().toISOString() }
+      input_payload: buildTaskInput({ departmentKey, now: new Date().toISOString() })
     });
     const task = created.task || {};
     if (!task.id) throw Object.assign(new Error("no_task"), { classified: { kind: "failed", code: "server", http: 200, message: "engine_returned_no_task", raw: created } });

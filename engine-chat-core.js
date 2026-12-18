@@ -70,6 +70,53 @@ export function suggestDepartment(text, departments) {
   return { key: "executive", name_ar: nameFor("executive"), terms: [], matched: false };
 }
 
+// Department -> the allow-listed department operation the engine will execute.
+// Read from DEPARTMENT_SPECIALTIES in department_executions.ts (deployed v111).
+// A task without input.execution comes back department_action = not_requested and
+// therefore produces no artifact, so the page always attaches the operation.
+export const DEPARTMENT_OPERATIONS = Object.freeze({
+  executive: "produce_executive_brief",
+  research: "produce_research_brief",
+  digital_products: "analyze_kdp_catalog",
+  publishing: "assess_publishing_pipeline",
+  services: "assess_services_demand",
+  software: "produce_engineering_status",
+  app_factory: "assess_app_factory_pipeline",
+  app_factory_design: "draft_product_spec_outline",
+  app_factory_ui: "draft_ui_implementation_plan",
+  app_factory_backend: "draft_backend_implementation_plan",
+  app_factory_build: "assess_build_readiness",
+  sales_marketing: "produce_sales_brief",
+  paid_media: "review_paid_media_portfolio",
+  ads_operations: "audit_ads_operations",
+  ads_analytics: "analyze_ads_performance",
+  ads_compliance: "review_ads_compliance",
+  finance: "produce_finance_summary",
+  operations: "run_ops_qa_sweep"
+});
+
+// Departments whose artifact needs an owner-chosen target the chat page cannot read
+// (zoz_pro_managed_channels is closed to the API), so they stay in company-office.
+export const DEPARTMENTS_NEEDING_TARGET = Object.freeze(["content"]);
+
+export function executionForDepartment(departmentKey) {
+  const operation = DEPARTMENT_OPERATIONS[String(departmentKey || "")];
+  return operation ? { operation } : null;
+}
+
+// The exact input_payload the page sends with enqueue_task.
+export function buildTaskInput({ departmentKey, now, extra }) {
+  const execution = executionForDepartment(departmentKey);
+  const payload = {
+    source: "engine_chat_ui",
+    chat_request: true,
+    submitted_at: now || new Date().toISOString()
+  };
+  if (execution) payload.execution = execution;
+  if (extra && typeof extra === "object") Object.assign(payload, extra);
+  return payload;
+}
+
 // Same algorithm as department_executions.ts: sorted keys, JSON.stringify for
 // primitives and keys, array order preserved.
 export function canonicalStringify(value) {

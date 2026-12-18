@@ -21,6 +21,10 @@ import {
   outcomeOfTask,
   errorCopy,
   nextPollDelay,
+  executionForDepartment,
+  buildTaskInput,
+  DEPARTMENT_OPERATIONS,
+  DEPARTMENTS_NEEDING_TARGET,
   DEPARTMENT_FALLBACK
 } from "../engine-chat-core.js";
 
@@ -205,4 +209,34 @@ test("polling backs off but keeps checking", () => {
   assert.equal(nextPollDelay(6), 4000);
   assert.equal(nextPollDelay(30), 6000);
   assert.ok(nextPollDelay(30) <= 6000);
+});
+
+test("every chat-capable department carries the engine operation that produces an artifact", () => {
+  assert.equal(executionForDepartment("operations").operation, "run_ops_qa_sweep");
+  assert.equal(executionForDepartment("finance").operation, "produce_finance_summary");
+  assert.equal(executionForDepartment("executive").operation, "produce_executive_brief");
+  assert.equal(executionForDepartment("content"), null);
+  assert.equal(executionForDepartment("nope"), null);
+  assert.deepEqual(DEPARTMENTS_NEEDING_TARGET, ["content"]);
+  // Every operation name must be one the engine allow-lists (from department_executions.ts).
+  const allowed = new Set([
+    "produce_executive_brief", "produce_research_brief", "analyze_kdp_catalog", "assess_publishing_pipeline",
+    "assess_services_demand", "produce_engineering_status", "assess_app_factory_pipeline",
+    "draft_product_spec_outline", "draft_ui_implementation_plan", "draft_backend_implementation_plan",
+    "assess_build_readiness", "produce_sales_brief", "review_paid_media_portfolio", "audit_ads_operations",
+    "analyze_ads_performance", "review_ads_compliance", "produce_finance_summary", "run_ops_qa_sweep"
+  ]);
+  for (const [department, operation] of Object.entries(DEPARTMENT_OPERATIONS)) {
+    assert.ok(allowed.has(operation), department + " -> " + operation);
+  }
+});
+
+test("the task payload the page sends always requests the department step", () => {
+  const payload = buildTaskInput({ departmentKey: "operations", now: "2026-12-19T00:00:00.000Z" });
+  assert.equal(payload.source, "engine_chat_ui");
+  assert.equal(payload.chat_request, true);
+  assert.equal(payload.submitted_at, "2026-12-19T00:00:00.000Z");
+  assert.deepEqual(payload.execution, { operation: "run_ops_qa_sweep" });
+  const noStep = buildTaskInput({ departmentKey: "content", now: "2026-12-19T00:00:00.000Z" });
+  assert.equal(noStep.execution, undefined);
 });
