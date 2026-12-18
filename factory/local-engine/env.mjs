@@ -27,12 +27,19 @@ export function installShims({ db, env, supabaseUrl, ownerId, ownerEmail, onMode
     }
     if (url.includes("generativelanguage.googleapis.com")) {
       calls.model++;
-      if (onModelCall) {
-        let prompt = "";
-        try { prompt = JSON.parse(init.body)?.contents?.[0]?.parts?.[0]?.text || ""; } catch {}
-        await onModelCall(url, init, prompt);
-      }
-      return realFetch(input, init);
+      let prompt = "";
+      try { prompt = JSON.parse(init.body)?.contents?.[0]?.parts?.[0]?.text || ""; } catch {}
+      const res = await realFetch(input, init);
+      // Record what the provider actually answered: status, token usage and finish reason come
+      // from the response body, not from the request, so a fallback cannot be mistaken for a call.
+      let meta = { status: res.status, usage: null, finish: null };
+      try {
+        const body = await res.clone().json();
+        meta.usage = body?.usageMetadata || null;
+        meta.finish = body?.candidates?.[0]?.finishReason || null;
+      } catch {}
+      if (onModelCall) await onModelCall(url, init, prompt, meta);
+      return res;
     }
     calls.other.push(url);
     return new Response(JSON.stringify({ ok: false, error: "blocked_by_local_harness", url }), { status: 403, headers: { "content-type": "application/json" } });

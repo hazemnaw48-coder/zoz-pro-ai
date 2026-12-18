@@ -195,9 +195,90 @@ node factory/cli.mjs task     --store <store> --definition <id> --title "<ar>" -
 node factory/local-engine/extract.mjs --bundle <engine bundle> --out <engine dir>
 node factory/bind-skills.mjs --store <store> --definition <id> --engine-dir <dir> --skills-dir <dir>
 node factory/function-smoke.mjs --store <store> --function-dir supabase/functions/zoz-agent-factory
+node factory/guard-check.mjs --engine-dir <engine dir> --agent-key <agent key>
 GEMINI_API_KEY=... node factory/local-engine/run.mjs --store <store> --task <id> \
   --engine-dir <dir> --out <proof dir> --owner <uuid>
 ```
 
 The engine bundle is fetched read-only with the Supabase Management API
 (`GET /v1/projects/<ref>/functions/zoz-company-agent/body`). Nothing in this flow writes to Supabase.
+
+## 8. Engine v115 re-test (2026-12-19, testing only)
+
+Owner decision for this round: **finish the testing, produce nothing.** No new department, no change
+to the agent's or the skills' state, `enabled` untouched, no production write, no deploy, no merge.
+
+### 8.1 The provider gate: BLOCKED, with the engine's own attempt log
+
+The gate was "prove inference came back before re-running". It has not. `zoz_pro_company_model_runs`
+(read-only, project `oxyzxbkwhafzaztraowc`), last 30 minutes before the check (2026-12-18 23:41 UTC):
+
+| Provider | Model | Status | Error | input/output tokens | Last attempt |
+| --- | --- | --- | --- | --- | --- |
+| cloudflare_workers_ai | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` | failed | HTTP_404 | null / null | 23:30:07.439Z |
+| google | `gemini-3.5-flash-lite` | failed | HTTP_403 | null / null | 23:30:07.470Z |
+| google | `gemini-3.6-flash` | failed | HTTP_403 | null / null | 23:30:07.546Z |
+| google | `gemini-3.8-flash` | failed | HTTP_403 | null / null | 23:30:07.613Z |
+
+25 attempts in the last 30 minutes, **0 succeeded, 0 with tokens**. The last successful provider call
+of any kind is `2026-12-17 09:29:24Z` (gemini-3.5-flash-lite, tokens recorded) — 38 hours earlier.
+The failure texts are the two defects the owner named: Cloudflare answers
+`Could not route to /client/v4/accounts/<value>/ai/run/...` (the account secret is not an account id),
+Gemini answers `The Gemini API free tier is not available for this project`.
+
+Consequence for production: the engine still completes these tasks, but through
+`deterministic_fallback` — `zoz_pro_agent_runs` rows at the same minute carry
+`model_provider='multi_provider'`, `result_summary='... تم توليدها بقواعد ثابتة بعد تعذر مزودي'`. That is
+template text, and it is **not** accepted here as evidence of inference.
+
+### 8.2 The v115 re-run: real inference, local harness, vault key
+
+Because the production secrets are broken but a working AI Studio key exists in the vault, the agent
+was re-run against the **deployed v115 bundle** with a real provider call, and every number below
+comes from the provider's own response:
+
+| | |
+| --- | --- |
+| engine | `zoz-company-agent` **v115**, bundle `sha256 2b4c9dab07562fd855984a2a93d7800dcfc86495c2ea126f4a5b06697323544a`, 1,367,900 bytes, 9 modules extracted |
+| agent | `agent_spec_reviewer` · agent id `ce30d7bc-2bd7-4b86-9c25-3915a51a7017` · definition v2 `8a330ce3-9642-4bd7-a6c1-6f7df95fa8aa` · `spec_hash 57ac45db8a7bffa5a081f5fa5ba0c2d568bcc7ef6ed52bcb054a3bd75f3cf408` |
+| task | `6b1a9b83-35f9-4363-9e39-24ba853191f8`, status `awaiting_owner`, HTTP 200 |
+| model call | provider **google**, model **gemini-3.5-flash-lite**, HTTP 200, `finishReason STOP`, **2061 input / 1234 output / 3295 total tokens** |
+| verdict source | `model_call` (`result._provider = "google"`), **not** `deterministic_fallback` |
+| prompt | 7,493 chars, `sha256 4f4baf5de00f23623e9a12dd55d5c6a9a233d713a10a8ab916825f2714ae0da3` |
+| raw output | `engine-response.json`, `sha256 d36ffc75fc3d72e4484cb22452931683f2d68ae16c35c38a6dd6e3e8a2383e15` |
+| final file | `deliverable.md`, 1,536 chars, `sha256 90bc17574be3f3341c6684e85bc281fda22b35c8a2abc2d0ac9fb521eb563263` (**the reference**) |
+
+The engine's own run row (local DB, `zoz_pro_agent_runs`) records
+`metadata.provider_used="google"`, `metadata.model_used="gemini-3.5-flash-lite"`, and
+`metadata.skill = {mode:"record_only", skill_id:"agent-spec-reviewer", state:"tested",
+instruction_sha256:"db746037…", shared_skill_ids:["agent-orchestrator","qa-engineer"],
+registry_version:"2.0.0"}`. The verdict it wrote is a substantive Arabic review of a test spec
+(`menu_copy_editor`) that accepts the clarity and boundaries and rejects the spec on a skill mismatch
+it argues for — text that no template in the engine produces.
+
+**Scope of this proof, stated plainly:** it proves the v115 engine, the produced agent and the binding
+path produce a real model verdict. It does **not** prove production inference: the production
+`GEMINI_API_KEY` still returns 403 and the production `CLOUDFLARE_ACCOUNT_ID` still returns 404. The
+production path stays BLOCKED until those two secrets are fixed, and the fix is an owner action
+(Google billing/free-tier entitlement for that project; a real account id in the Cloudflare secret).
+
+### 8.3 Re-tests after the update (nothing enabled)
+
+| Test | Result |
+| --- | --- |
+| Unit tests `node --test tests/agent-factory.test.mjs` | **18/18 pass** |
+| Authorization, executed through the edge function code (`factory/function-smoke.mjs`) | **8/8 pass** — 401 no session, 403 another user's session ×3, 422 missing approval_ref, 422 short mission, 200 owner status, 200 owner create; 6 writes refused |
+| Run-guard against v115 (`factory/guard-check.mjs`) | **5/5 pass** — produced binding resolves `mode=record_only`, `state=tested`; unbound agent → `unbound_agent`; evidence/text mismatch → `skill_not_active`; draft binding → `skill_not_active`; 0 of 29 catalog skills enabled |
+| Production state read back | departments 19, agents 19, `agent_spec_reviewer` rows 0, `agent_factory` departments 0, `zoz_pro_agent_definitions` does not exist |
+
+The harness change in this commit only records what the provider answered
+(`http_status`, `input_tokens`, `output_tokens`, `total_tokens`, `finish_reason`) in
+`run-record.json`, so a future run cannot pass a fallback off as a model call.
+
+### 8.4 What is still open
+
+1. Owner action: fix the two production provider secrets, then one production attempt will settle
+   the gate with a `succeeded` row carrying tokens.
+2. After that: the v115 run above is the template for the production re-run (same agent, same task
+   shape, same two hashes).
+3. Production plan and rollback in §6 are unchanged and still need the single owner approval.

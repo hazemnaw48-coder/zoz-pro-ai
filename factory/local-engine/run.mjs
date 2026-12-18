@@ -74,9 +74,20 @@ const calls = installShims({
   supabaseUrl: "http://local.invalid",
   ownerId: args.owner,
   ownerEmail: args.ownerEmail || "owner@local.invalid",
-  onModelCall: async (url, init, prompt) => {
+  onModelCall: async (url, init, prompt, meta = {}) => {
     const model = (url.match(/models\/([^:]+):/) || [])[1] || "unknown";
-    const record = { at: new Date().toISOString(), model, prompt_chars: prompt ? prompt.length : 0 };
+    const usage = meta.usage || {};
+    const record = {
+      at: new Date().toISOString(),
+      provider: "google",
+      model,
+      prompt_chars: prompt ? prompt.length : 0,
+      http_status: meta.status ?? null,
+      input_tokens: usage.promptTokenCount ?? null,
+      output_tokens: usage.candidatesTokenCount ?? null,
+      total_tokens: usage.totalTokenCount ?? null,
+      finish_reason: meta.finish ?? null
+    };
     if (prompt && !modelCalls.prompt) {
       modelCalls.prompt = prompt;
       record.prompt_sha256 = createHash("sha256").update(prompt).digest("hex");
@@ -128,6 +139,13 @@ const runRecord = {
   model_calls: modelCalls.filter((c) => typeof c === "object" && c.at),
   prompt_sha256: modelCalls.prompt ? createHash("sha256").update(modelCalls.prompt).digest("hex") : null,
   provider: result._provider || null,
+  // Provenance of the verdict: a real provider call (provider + model + token counts) or the
+  // engine's deterministic fallback. Template text can never be reported as a model verdict.
+  model_provider: null,
+  model_name: null,
+  tokens_in: null,
+  tokens_out: null,
+  verdict_source: result._provider === "deterministic_fallback" ? "deterministic_fallback" : (result._provider ? "model_call" : "unknown"),
   // Two distinct hashes, both computed from the bytes actually written to disk:
   //  - output_sha256: the engine's raw JSON response file (what the engine returned)
   //  - deliverable_sha256: the final saved deliverable file — this is the reference in the record
@@ -136,6 +154,14 @@ const runRecord = {
   deliverable_chars: deliverable.length,
   hash_reference: "deliverable_sha256 is the reference for the saved output; output_sha256 is the raw engine response file"
 };
+
+const realCall = modelCalls.find((c) => typeof c === "object" && c.at && c.input_tokens != null);
+if (realCall) {
+  runRecord.model_provider = realCall.provider;
+  runRecord.model_name = realCall.model;
+  runRecord.tokens_in = realCall.input_tokens;
+  runRecord.tokens_out = realCall.output_tokens;
+}
 
 await writeFile(path.join(outDir, "engine-response.json"), outputJson);
 if (modelCalls.prompt) await writeFile(path.join(outDir, "engine-prompt.txt"), modelCalls.prompt);
