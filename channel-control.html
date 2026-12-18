@@ -2311,6 +2311,43 @@ async function attachAndSendFekraVideo(){
   throw e;
  }finally{button.disabled=false;}
 }
+/* TIKTOK_AUTH_UI_START */
+function tiktokFmtDate(value){
+ const d=new Date(value);return Number.isFinite(d.getTime())?d.toISOString().slice(0,16).replace('T',' ')+'Z':'—';
+}
+function tiktokAuthState(item,nowMs){
+ const now=Number.isFinite(nowMs)?nowMs:Date.now();
+ const status=String((item&&item.connection_status)||'');
+ const recorded=status==='connected'||status==='needs_reconnect'||status==='error';
+ const expiry=Date.parse((item&&item.token_expires_at)||'');
+ const hasExpiry=Number.isFinite(expiry);
+ const revoked=status==='needs_reconnect'||status==='error'||Boolean(item&&item.metadata&&item.metadata.authorization_invalid===true);
+ const expired=recorded&&hasExpiry&&expiry<=now;
+ const valid=recorded&&!revoked&&hasExpiry&&!expired;
+ let authLabel='غير مفعّلة',reason='لا يوجد سجل تفويض لهذا الحساب.';
+ if(recorded&&revoked){authLabel='منتهية أو مُبطَلة — يحتاج إعادة تفويض';reason='TikTok أبطل التفويض أو رفض تجديده؛ استخدم زر إعادة الربط أعلاه.';}
+ else if(recorded&&!hasExpiry){authLabel='غير معروفة';reason='لا يوجد تاريخ انتهاء مسجَّل لهذا التفويض.';}
+ else if(recorded&&expired){authLabel='منتهية أو مُبطَلة — يحتاج إعادة تفويض';reason='انتهى رمز الوصول في '+tiktokFmtDate(item.token_expires_at)+' ولم يُجدَّد.';}
+ else if(valid){authLabel='سارية';reason='الرمز صالح حتى '+tiktokFmtDate(item.token_expires_at)+'.';}
+ return {recorded:recorded,valid:valid,expired:expired,revoked:revoked,authLabel:authLabel,reason:reason};
+}
+function tiktokStatusBlock(item,nowMs){
+ const st=tiktokAuthState(item,nowMs);
+ const wrap=document.createElement('div');
+ const line=document.createElement('p');line.className='small';line.style.fontWeight='600';
+ line.style.color=st.valid?'#34d399':(st.recorded?'#f87171':'#94a3b8');
+ line.textContent='سجل الاتصال: '+(st.recorded?'قائم':'غير قائم')+' · صلاحية التفويض: '+st.authLabel;
+ wrap.appendChild(line);
+ const dates=document.createElement('p');dates.className='small';
+ dates.textContent='انتهاء التفويض: '+tiktokFmtDate(item&&item.token_expires_at)+' · آخر مزامنة ناجحة: '+tiktokFmtDate(item&&item.last_synced_at);
+ wrap.appendChild(dates);
+ if(!st.valid){
+  const why=document.createElement('p');why.className='small';why.style.color='#f87171';
+  why.textContent='زرارا المزامنة والتحليل معطّلان: '+st.reason;wrap.appendChild(why);
+ }
+ return {state:st,nodes:wrap};
+}
+/* TIKTOK_AUTH_UI_END */
 async function loadTikTokAccounts(){
  const host=$('tiktok-accounts');if(!host)return;
  host.innerHTML='';notice('tiktok-status','جارٍ قراءة حسابي TikTok من مشروع الإنتاج…');
@@ -2322,7 +2359,7 @@ async function loadTikTokAccounts(){
    const item=tiktokAccounts.find(x=>x.slot_key===slot)||{slot_key:slot,display_name:tiktokLabel(slot),connection_status:'awaiting_owner_authorization',scopes:[]};
    const card=document.createElement('article');card.className='video-card';
    const h=document.createElement('h3');h.textContent=tiktokLabel(slot);card.appendChild(h);
-   const status=document.createElement('p');status.textContent='الحالة: '+(item.connection_status==='connected'?'متصل':item.connection_status==='needs_reconnect'?'يحتاج إعادة تفويض':item.connection_status==='error'?'خطأ':'بانتظار التفويض');card.appendChild(status);
+   const authBlock=tiktokStatusBlock(item);card.appendChild(authBlock.nodes);
    if(item.handle){const handle=document.createElement('p');handle.textContent='@'+String(item.handle).replace(/^@/,'');card.appendChild(handle);}
    const scopes=document.createElement('p');scopes.className='small';scopes.textContent='الصلاحيات: '+((item.scopes||[]).join('، ')||'لم تُمنح بعد');card.appendChild(scopes);
    if(item.metadata&&item.metadata.profile){
@@ -2332,11 +2369,11 @@ async function loadTikTokAccounts(){
    const connect=document.createElement('button');connect.type='button';connect.disabled=!accountData.app_credentials_ready;connect.textContent=!accountData.app_credentials_ready?'أدخل بيانات التطبيق أولًا':item.connection_status==='connected'?'إعادة ربط الحساب':'ربط '+tiktokLabel(slot);
    connect.addEventListener('click',async()=>{connect.disabled=true;try{const d=await tiktokCall('start',{slot_key:slot});if(!d.authorization_url)throw new Error('لم يُرجع النظام رابط التفويض.');window.location.assign(d.authorization_url);}catch(e){notice('tiktok-status',e.message||'تعذر بدء التفويض.','bad');connect.disabled=false;}});
    actions.appendChild(connect);
-   const sync=document.createElement('button');sync.type='button';sync.className='secondary';sync.disabled=item.connection_status!=='connected';sync.textContent='مزامنة التحليلات';
+   const sync=document.createElement('button');sync.type='button';sync.className='secondary';sync.disabled=!authBlock.state.valid;sync.textContent='مزامنة التحليلات';
    sync.addEventListener('click',async()=>{sync.disabled=true;notice('tiktok-analytics','جارٍ قراءة الملف الشخصي والفيديوهات لحساب '+tiktokLabel(slot)+'…');try{const d=await tiktokCall('analytics',{slot_key:slot});const p=d.profile||{};const out=$('tiktok-analytics');out.innerHTML='';const summary=document.createElement('p');const visibleHandle=String(p.username||item.handle||'').trim();const visibleName=String(p.display_name||item.display_name||tiktokLabel(slot)).trim();summary.textContent=tiktokLabel(slot)+' · '+(visibleHandle?(visibleHandle.startsWith('@')?visibleHandle:'@'+visibleHandle):visibleName)+' · '+(d.profile_stats_available===false?'إحصاءات الملف الشخصي غير متاحة حاليًا':'المتابعون '+(p.follower_count==null?'غير متاح':fmt(p.follower_count))+' · الإعجابات '+(p.likes_count==null?'غير متاح':fmt(p.likes_count))+' · الفيديوهات '+(p.video_count==null?'غير متاح':fmt(p.video_count)));out.appendChild(summary);const videoSync=d.video_sync||{};const videoNote=document.createElement('p');videoNote.className='small';if(!videoSync.attempted){videoNote.textContent='لم تتم محاولة قراءة الفيديوهات: صلاحية video.list غير موجودة.';}else if(!videoSync.ok){videoNote.textContent='تعذرت قراءة قائمة فيديوهات TikTok ('+(videoSync.error_code||'unknown')+'): '+(videoSync.error_message||'لا توجد تفاصيل إضافية.');}else if((d.videos||[]).length===0){videoNote.textContent='استجاب TikTok بنجاح، لكنه لم يُرجع فيديوهات عامة لهذا الحساب في هذه القراءة.';}else{videoNote.textContent='نجحت قراءة '+(d.videos||[]).length+' فيديو من TikTok.';}out.appendChild(videoNote);if((d.videos||[]).length){tableInto(out,['الفيديو','المشاهدات','الإعجابات','التعليقات','المشاركات'],(d.videos||[]).map(v=>[v.title||v.video_description||v.id,fmt(v.view_count),fmt(v.like_count),fmt(v.comment_count),fmt(v.share_count)]));}notice('tiktok-status','تمت مزامنة بيانات '+tiktokLabel(slot)+' وحُفظت لقطة الملف الشخصي.','good');}catch(e){notice('tiktok-analytics',e.message||'تعذرت مزامنة التحليلات.','bad');}finally{sync.disabled=false;}});
    actions.appendChild(sync);
    const analyze=document.createElement('button');analyze.type='button';analyze.className='secondary';analyze.textContent='تحليل الحساب وخطة العمل';
-   analyze.disabled=item.connection_status!=='connected';
+   analyze.disabled=!authBlock.state.valid;
    analyze.addEventListener('click',async()=>{analyze.disabled=true;try{await runTikTokAnalysis(slot);}finally{analyze.disabled=false;}});
    actions.appendChild(analyze);
    card.appendChild(actions);host.appendChild(card);
