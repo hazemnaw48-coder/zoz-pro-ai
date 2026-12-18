@@ -2,6 +2,18 @@
 
 Resume from this file and Git history; do not rebuild completed work or mix this repository with the legacy ZOZ AI system.
 
+## 2026-12-19 — engine chat UI (branch `ops/engine-chat-20261219`)
+
+- Active task: owner-approved chat box that talks to the deployed `zoz-company-agent`.
+- Branch: `ops/engine-chat-20261219` (draft PR). Base: `main` at the time of the branch.
+- Changed files: `engine-chat.html` (new), `engine-chat-core.js` (new), `tests/engine-chat.test.js`
+  (new), `docs/ENGINE_CHAT.md` (new), `zoz-home/index.html` (one card), `company-office.html`
+  (one header link), `package.json` (`node --check engine-chat-core.js` in `build`).
+- Tests: `node --test tests/engine-chat.test.js` (13 passing); the page states were exercised
+  against a local contract harness in headless Chrome.
+- Not done here: merge, deploy, any function/secret/migration change.
+- Next action: owner review of the draft PR, then one live request from the owner's own session.
+
 ## Project boundary
 
 - Project: ZOZ Pro — independent Business OS
