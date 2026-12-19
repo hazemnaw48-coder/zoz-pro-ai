@@ -6,6 +6,10 @@ import {
   computeBackoffMs, attemptsExhausted, staleRecoveryExhausted,
   notBeforeQueueFilter, leaseGuardFilter, DEAD_LETTER_PREFIX
 } from "./department_executions.ts";
+import {
+  gateOutcome, gateModeFromEnv, verifyArtifact, stableStringify, buildDeliveryEvidence,
+  type DeliveryEvidence, type GateOutcome
+} from "./delivery_gate.ts";
 
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
@@ -47,6 +51,87 @@ async function rest(path: string, init: RequestInit = {}) {
   const body = await response.text();
   if (!response.ok) throw new Error("database_" + response.status + ":" + body.slice(0, 500));
   return body ? JSON.parse(body) : null;
+}
+
+
+// ---------------------------------------------------------------------------
+// Delivery gate plumbing. No code below writes the completed status directly:
+// every close path calls applyDeliveryGate() and spreads its patch.
+// ---------------------------------------------------------------------------
+const DELIVERY_GATE_MODE = gateModeFromEnv(Deno.env.get("ZOZ_DELIVERY_GATE"));
+
+async function readArtifactEvidence(owner: string, taskId: string): Promise<{ readable: boolean; deliverable: DeliveryEvidence["deliverable"] }> {
+  try {
+    const rows = await rest("zoz_pro_artifact_history?task_id=eq." + encodeURIComponent(taskId) +
+      "&owner_id=eq." + encodeURIComponent(owner) +
+      "&select=id,memory_id,memory_key,agent_key,operation,output_type,artifact_sha256,artifact_bytes,records,content,generated_at" +
+      "&order=generated_at.desc&limit=1");
+    const row = Array.isArray(rows) ? rows[0] : null;
+    if (!row) return { readable: true, deliverable: null };
+    const core: Record<string, unknown> = { ...(row.content && typeof row.content === "object" ? row.content : {}) };
+    delete core.sha256;
+    const bytes = stableStringify(core);
+    const recompute = await verifyArtifact(bytes, row.artifact_sha256);
+    return {
+      readable: true,
+      deliverable: {
+        artifact_id: String(row.id || ""),
+        artifact_type: String(row.output_type || "zoz_pro_agent_memory"),
+        memory_id: row.memory_id || null,
+        memory_key: row.memory_key || null,
+        sha256: String(row.artifact_sha256 || ""),
+        bytes: Number(row.artifact_bytes || 0),
+        records: Number(row.records || 0),
+        bytes_readable: true,
+        recompute
+      }
+    };
+  } catch (_error) {
+    // Fail closed: an unreadable registry is never treated as "no artifact".
+    return { readable: false, deliverable: null };
+  }
+}
+
+async function latestTaskRuns(owner: string, taskId: string): Promise<{ main: any | null; review: any | null }> {
+  try {
+    const rows = await rest("zoz_pro_agent_runs?owner_id=eq." + encodeURIComponent(owner) +
+      "&task_id=eq." + encodeURIComponent(taskId) +
+      "&select=id,status,model_provider,model_name,finished_at,metadata&order=started_at.desc&limit=20");
+    const list = Array.isArray(rows) ? rows : [];
+    const review = list.find((r: any) => r?.metadata?.review_of_run_id) || null;
+    const main = list.find((r: any) => !r?.metadata?.review_of_run_id) || null;
+    return { main, review };
+  } catch (_error) {
+    return { main: null, review: null };
+  }
+}
+
+export async function applyDeliveryGate(params: {
+  owner: string;
+  task: any;
+  mainRun?: any | null;
+  reviewRun?: any | null;
+  checkpointSaved: boolean;
+  legacyWouldComplete: boolean;
+  override?: any | null;
+  now?: string;
+}): Promise<GateOutcome> {
+  const { owner, task } = params;
+  const now = params.now || new Date().toISOString();
+  const taskId = String(task?.id || "");
+  const artifact = await readArtifactEvidence(owner, taskId);
+  const runs = params.mainRun || params.reviewRun
+    ? { main: params.mainRun || null, review: params.reviewRun || null }
+    : await latestTaskRuns(owner, taskId);
+  const evidence = buildDeliveryEvidence({
+    task,
+    mainRun: params.mainRun || runs.main,
+    reviewRun: params.reviewRun || runs.review,
+    artifact,
+    checkpointSaved: params.checkpointSaved,
+    override: params.override || null
+  });
+  return gateOutcome(evidence, DELIVERY_GATE_MODE, now, params.legacyWouldComplete);
 }
 
 function externalToken(raw: string): string {
@@ -432,18 +517,19 @@ async function reviewNextPendingTask(owner: string) {
             decision_source: "task_policy_and_existing_independent_qa"
           }
         };
+        const gate = await applyDeliveryGate({ owner, task, checkpointSaved: checkpointVerified, legacyWouldComplete: true, now: acceptedAt });
         await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + encodeURIComponent(owner), {
           method: "PATCH",
           body: JSON.stringify({
-            status: "completed",
-            result: finalResult,
-            completed_at: acceptedAt,
-            error_message: null,
-            updated_at: acceptedAt
+            result: { ...finalResult, delivery: gate.record },
+            ...gate.patch
           })
         });
+        if (gate.patch["status"] !== "completed") {
+          return reply({ ok: true, ran: true, reviewed: true, existing_qa_reused: true, task_id: task.id, status: "awaiting_owner", decision: "delivery_gate_blocked", reason_code: gate.record.reason_code, delivery: gate.record });
+        }
         const handoffDispatch = await seedAcceptedCompanyHandoffs(owner);
-        return reply({ ok: true, ran: true, reviewed: true, existing_qa_reused: true, task_id: task.id, status: "completed", decision: "internal_task_completed_after_passing_qa", handoff_dispatch: handoffDispatch });
+        return reply({ ok: true, ran: true, reviewed: true, existing_qa_reused: true, task_id: task.id, status: gate.patch["status"], decision: "internal_task_completed_after_passing_qa", reason_code: gate.record.reason_code, delivery: gate.record, handoff_dispatch: handoffDispatch });
       }
       if (policyAllowsAutoAccept && task.status === "awaiting_owner" && !priorQaPassed) {
         const revisionAttempts = Math.max(0, Number(taskInput.internal_revision_attempts) || 0);
@@ -588,11 +674,22 @@ async function reviewNextPendingTask(owner: string) {
           owner_review: { decision: "accepted", reviewed_at: finished, decision_source: "independent_peer_review" }
         } : {})
       };
+      const runMetadataForGate = {
+        route: "independent_evidence_review_v1",
+        review_of_task_id: task.id,
+        reviewer_agent: reviewerKey,
+        verdict,
+        trigger: "scheduled_backlog_quality_review"
+      };
+      // The review run must name the run it reviewed, otherwise the gate cannot bind it.
+      const gateRuns = await latestTaskRuns(owner, task.id);
+      const gateReviewRun = { id: run.id, metadata: { ...(runMetadataForGate), review_of_run_id: gateRuns.main?.id || null } };
+      const gate = await applyDeliveryGate({ owner, task, mainRun: gateRuns.main, reviewRun: gateReviewRun, checkpointSaved: !!(finalResult as any)?.durable_memory_checkpoint, legacyWouldComplete: safeInternalAutoAccept, now: finished });
       await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + encodeURIComponent(owner), {
         method: "PATCH",
         body: JSON.stringify({
-          result: finalResult,
-          ...(safeInternalAutoAccept ? { status: "completed", completed_at: finished, error_message: null } : {}),
+          result: { ...finalResult, delivery: gate.record },
+          ...gate.patch,
           updated_at: finished
         })
       });
@@ -607,6 +704,7 @@ async function reviewNextPendingTask(owner: string) {
           metadata: {
             route: "independent_evidence_review_v1",
             review_of_task_id: task.id,
+            review_of_run_id: gateRuns.main?.id || null,
             reviewer_agent: reviewerKey,
             verdict,
             trigger: "scheduled_backlog_quality_review"
@@ -617,7 +715,7 @@ async function reviewNextPendingTask(owner: string) {
         ok: true, ran: true, reviewed: true, task_id: task.id,
         reviewer: reviewerKey, review_status: verdict, score: qualityReview.score,
         auto_accepted_internal: safeInternalAutoAccept,
-        status: safeInternalAutoAccept ? "completed" : "awaiting_owner",
+        status: gate.patch["status"] || "awaiting_owner",
         handoff_dispatch: handoffDispatch
       });
     } catch (error) {
@@ -1633,11 +1731,21 @@ Deno.serve(async (req: Request) => {
       const task = Array.isArray(rows) ? rows[0] : null;
       if (!task || task.status !== "awaiting_owner") return reply({ ok: false, error: "Task is not waiting for owner review." }, 409);
       const now = new Date().toISOString();
+      const overrideRequested = body?.owner_override_no_artifact === true;
+      const gate = decision === "accept"
+        ? await applyDeliveryGate({
+            owner, task, checkpointSaved: true, legacyWouldComplete: true, now,
+            override: overrideRequested ? { caller_is_owner: true, reason: clean(body?.override_reason, 500), scheduled: false, bulk: false, task_count: 1 } : null
+          })
+        : null;
       const patch:any = decision === "accept"
-        ? { status: "completed", completed_at: now, updated_at: now }
+        ? { ...(gate?.patch || {}), updated_at: now }
         : { status: "blocked", error_message: feedback || "Returned by owner for revision.", updated_at: now };
       if (decision === "accept") {
-        patch.result = { ...(task.result && typeof task.result === "object" ? task.result : {}), owner_review: { decision: "accepted", reviewed_at: now } };
+        patch.result = { ...(task.result && typeof task.result === "object" ? task.result : {}), owner_review: { decision: "accepted", reviewed_at: now }, delivery: gate?.record || null };
+        if (patch.status !== "completed") {
+          return reply({ ok: false, error: "delivery_gate_blocked", reason_code: gate?.record?.reason_code || "NO_ARTIFACT", delivery: gate?.record || null }, 409);
+        }
       }
       await rest("zoz_pro_company_tasks?id=eq." + taskId + "&owner_id=eq." + owner, { method: "PATCH", body: JSON.stringify(patch) });
       const handoffDispatch = decision === "accept" ? await seedAcceptedCompanyHandoffs(owner) : { created: 0, existing: 0, skipped: 0, tasks: [] };
