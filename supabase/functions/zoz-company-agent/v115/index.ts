@@ -9,8 +9,7 @@ import { persistPeachProbe, runGatedPeachRead } from "./peach-enforcement.mjs";
 import { guardRun, runMetadata, blockedRunRecord } from "./skills/run-guard.ts";
 import { proposeSkillCandidate, outputDigest } from "./skills/skill-candidate.ts";
 import { gateModeFromEnv } from "./delivery_gate.ts";
-import { applyDeliveryGate } from "./delivery_evidence.ts";
-import { readTextDeliverable, writeTextDeliverable } from "./deliverable_text.ts";
+import { closeTask, ensureTextDeliverable, resolveProducingRunId } from "./task_close.ts";
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -2049,31 +2048,25 @@ const DELIVERY_GATE_MODE = gateModeFromEnv(Deno.env.get("ZOZ_DELIVERY_GATE"));
 
 // A text-only task gets a real, run-bound artifact before the gate looks at it.
 // Failure here never stops execution: the gate simply refuses completion.
-async function ensureTextDeliverable(owner, task, runId) {
+// A checkpoint proves a task only when its own row names that task and that run.
+// The global company memory is a working memory, never evidence about one task.
+async function recordTaskCheckpoint(owner, task, runId, durableMemoryResult) {
+  if (!durableMemoryResult || durableMemoryResult.saved !== true) return null;
   try {
-    // The deliverable must belong to the run that produced the output; when the
-    // caller has no run at hand, resolve the producing run from the database.
     let boundRun = runId || null;
-    if (!boundRun) {
-      const rows = await rest("zoz_pro_agent_runs?owner_id=eq." + encodeURIComponent(owner) +
-        "&task_id=eq." + encodeURIComponent(String(task.id)) +
-        "&select=id,metadata&order=started_at.desc&limit=20");
-      const list = Array.isArray(rows) ? rows : [];
-      const producing = list.find((r) => !(r?.metadata?.review_of_run_id)) || null;
-      boundRun = producing?.id ? String(producing.id) : null;
-    }
-    const existing = await rest("zoz_pro_artifact_history?task_id=eq." + encodeURIComponent(task.id) +
-      "&owner_id=eq." + encodeURIComponent(owner) + "&output_type=eq.deliverable_text&select=id&limit=1");
-    if (Array.isArray(existing) && existing.length > 0) {
-      // An existing row is reused only when it still verifies; otherwise it is
-      // left untouched for review and the gate refuses the completion.
-      await readTextDeliverable({ rest, owner, taskId: task.id });
-      return;
-    }
-    const text = task?.result?.deliverable_markdown;
-    if (typeof text !== "string" || !text.trim()) return;
-    await writeTextDeliverable({ rest, owner, task, runId: boundRun, text });
-  } catch (_error) {}
+    if (!boundRun) boundRun = await resolveProducingRunId(rest, owner, String(task.id));
+    const key = "dept_checkpoint_" + String(task.id);
+    await writeCompanyMemory(owner, key, "ZOZ Pro — نقطة حفظ المهمة " + String(task.id).slice(0, 8), {
+      memory_type: "task_checkpoint",
+      task_id: String(task.id),
+      run_id: boundRun,
+      saved: true,
+      verified_at: new Date().toISOString()
+    }, String(task.id));
+    return { memory_key: key, task_id: String(task.id), run_id: boundRun };
+  } catch (_error) {
+    return null;
+  }
 }
 
 export function ownerOverrideDecision(input) {
@@ -2283,6 +2276,7 @@ async function reviewNextPendingTask(owner) {
             status: "not_requested"
           });
           checkpointVerified = recovery.saved === true;
+          if (checkpointVerified) await recordTaskCheckpoint(owner, task, null, recovery);
         }
       } catch (_checkpointError) {
         checkpointVerified = false;
@@ -2314,8 +2308,8 @@ async function reviewNextPendingTask(owner) {
             decision_source: "task_policy_and_existing_independent_qa"
           }
         };
-        await ensureTextDeliverable(owner, task, null);
-        const gate = await applyDeliveryGate(rest, owner, task, DELIVERY_GATE_MODE, { legacyWouldComplete: true, now: acceptedAt });
+        const close = await closeTask({ rest, owner, task, mode: DELIVERY_GATE_MODE, legacyWouldComplete: true, now: acceptedAt });
+        const gate = { patch: close.patch, record: close.record };
         await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + encodeURIComponent(owner), {
           method: "PATCH",
           body: JSON.stringify({
@@ -2505,13 +2499,13 @@ async function reviewNextPendingTask(owner) {
           }
         } : {}
       };
-      await ensureTextDeliverable(owner, task, run.id);
       const reviewRunForGate = {
         id: run.id,
         agent_id: reviewer.id,
         metadata: { review_of_run_id: mainRunForGate?.id || null, reviewer_agent: reviewerKey, verdict, score: qualityReview.score, required_fixes: qualityReview.required_fixes }
       };
-      const gate = await applyDeliveryGate(rest, owner, task, DELIVERY_GATE_MODE, { mainRun: mainRunForGate, reviewRun: reviewRunForGate, legacyWouldComplete: safeInternalAutoAccept, now: finished });
+      const close = await closeTask({ rest, owner, task, mode: DELIVERY_GATE_MODE, legacyWouldComplete: safeInternalAutoAccept, now: finished, gateOpts: { mainRun: mainRunForGate, reviewRun: reviewRunForGate } });
+      const gate = { patch: close.patch, record: close.record };
       await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + encodeURIComponent(owner), {
         method: "PATCH",
         body: JSON.stringify({
@@ -4721,11 +4715,11 @@ Deno.serve(async (req)=>{
           };
         }
       }
-      if (decision === "accept") await ensureTextDeliverable(owner, task, null);
-      const gate = decision === "accept" ? await applyDeliveryGate(rest, owner, task, DELIVERY_GATE_MODE, {
-        legacyWouldComplete: true, now,
+      const close = decision === "accept" ? await closeTask({
+        rest, owner, task, mode: DELIVERY_GATE_MODE, legacyWouldComplete: true, now,
         override: overrideRecord ? { caller_is_owner: true, reason: String(overrideReason || ""), scheduled: false, bulk: false, task_count: 1 } : null
       }) : null;
+      const gate = close ? { patch: close.patch, record: close.record } : null;
       const patch = decision === "accept" ? {
         ...(gate ? gate.patch : {}),
         updated_at: now
@@ -5428,6 +5422,8 @@ Deno.serve(async (req)=>{
           };
         }
         output.durable_memory_checkpoint = durableMemoryResult;
+        const taskCheckpoint = await recordTaskCheckpoint(owner, task, run?.id || null, durableMemoryResult);
+        if (taskCheckpoint) output.durable_memory_checkpoint = { ...durableMemoryResult, ...taskCheckpoint };
         const executionOkay = departmentExecution.status !== "failed" && departmentExecution.status !== "blocked";
         const artifactGate = await completionEvidence(owner, {
           id: task.id,
@@ -5452,12 +5448,9 @@ Deno.serve(async (req)=>{
           };
         }
         // P1 close path: a text-only task gets its artifact first, then the gate decides.
-        await ensureTextDeliverable(owner, task, run?.id || null);
-        const deliveryGate = await applyDeliveryGate(rest, owner, { ...task, result: output }, DELIVERY_GATE_MODE, {
-          legacyWouldComplete: autoAccepted,
-          now: finalSavedAt
-        });
-        const gateCompletes = deliveryGate.patch["status"] === "completed";
+        const close = await closeTask({ rest, owner, task: { ...task, result: output }, mode: DELIVERY_GATE_MODE, runId: run?.id || null, legacyWouldComplete: autoAccepted, now: finalSavedAt, executionOkay });
+        const deliveryGate = { patch: close.patch, record: close.record };
+        const gateCompletes = close.status === "completed";
         const finalSave = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease) + "&select=id", {
           method: "PATCH",
           headers: {

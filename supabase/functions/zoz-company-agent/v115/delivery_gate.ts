@@ -11,7 +11,11 @@
 // Modes: "shadow" records the enforced verdict but keeps today's completion behaviour;
 //        "enforce" completes only when every check passes.
 
-export type DeliveryMode = "shadow" | "enforce";
+// shadow        observation only: the legacy outcome is kept, the enforced verdict is recorded beside it
+// shadow_strict the enforced verdict is applied (nothing completes without proof) without switching
+//               the global enforce switch; the legacy outcome is still recorded for comparison
+// enforce       the enforced verdict decides, and a failure keeps the task open
+export type DeliveryMode = "shadow" | "shadow_strict" | "enforce";
 
 export type ReasonCode =
   | "ARTIFACT_OK"
@@ -23,11 +27,14 @@ export type ReasonCode =
   | "EXTERNAL_ACTIONS_NOT_AUTHORIZED"
   | "CHECKPOINT_UNVERIFIED"
   | "CHECKPOINT_READ_FAILED"
+  | "CHECKPOINT_TASK_MISMATCH"
+  | "CHECKPOINT_RUN_MISMATCH"
   | "ARTIFACT_STORE_UNREADABLE"
   | "NO_ARTIFACT"
   | "ARTIFACT_TASK_MISMATCH"
   | "ARTIFACT_RUN_MISMATCH"
   | "ARTIFACT_TYPE_MISMATCH"
+  | "ARTIFACT_AGENT_MISMATCH"
   | "ARTIFACT_MEMORY_MISSING"
   | "ARTIFACT_MEMORY_UNREADABLE"
   | "HASH_MALFORMED"
@@ -72,6 +79,8 @@ export interface DeliverableSignal {
   memory_read_error?: string | null;
   /** the task the memory row belongs to, when the row says so */
   memory_task_id?: string | null;
+  /** the agent that wrote the artifact, as the artifact row records it */
+  artifact_agent_key?: string | null;
   /** the output type this task was supposed to produce, when known */
   expected_output_type?: string | null;
   sha256: string | null;
@@ -104,6 +113,10 @@ export interface PolicySignal {
   checkpoint_evidence?: "result" | "memory" | null;
   /** set when the memory row that should prove the checkpoint could not be read */
   checkpoint_read_error?: string | null;
+  /** the task the checkpoint row names; must be this task */
+  checkpoint_task_id?: string | null;
+  /** the run the checkpoint row names; must be the run that produced the output */
+  checkpoint_run_id?: string | null;
   task_agent_id?: string | null;
   task_agent_key?: string | null;
 }
@@ -194,8 +207,14 @@ export function decideDelivery(ev: DeliveryEvidence, mode: DeliveryMode = "enfor
   checks.no_external_actions = ev.policy?.external_actions_authorized !== true;
   if (!checks.no_external_actions) return done("EXTERNAL_ACTIONS_NOT_AUTHORIZED");
   if (ev.policy?.checkpoint_read_error) return done("CHECKPOINT_READ_FAILED");
-  checks.checkpoint_proven = ev.policy?.checkpoint_saved === true && !!ev.policy?.checkpoint_evidence;
-  if (!checks.checkpoint_proven) return done("CHECKPOINT_UNVERIFIED");
+  checks.checkpoint_saved = ev.policy?.checkpoint_saved === true && !!ev.policy?.checkpoint_evidence;
+  if (!checks.checkpoint_saved) return done("CHECKPOINT_UNVERIFIED");
+  // A checkpoint proves this task only when it names this task and this run.
+  checks.checkpoint_task_matches = String(ev.policy?.checkpoint_task_id || "") === String(ev.task_id);
+  if (!checks.checkpoint_task_matches) return done("CHECKPOINT_TASK_MISMATCH");
+  checks.checkpoint_run_matches = !!ev.policy?.checkpoint_run_id && String(ev.policy.checkpoint_run_id) === String(ex.run_id);
+  if (!checks.checkpoint_run_matches) return done("CHECKPOINT_RUN_MISMATCH");
+  checks.checkpoint_proven = true;
 
   const d = ev.deliverable;
   const hasArtifact = !!d && !!d.artifact_id && !!d.sha256;
@@ -225,6 +244,11 @@ export function decideDelivery(ev: DeliveryEvidence, mode: DeliveryMode = "enfor
   const expectedType = String(d!.expected_output_type || "").trim();
   checks.artifact_type_ok = expectedType ? actualType === expectedType : actualType.length > 0;
   if (!checks.artifact_type_ok) return done("ARTIFACT_TYPE_MISMATCH");
+  // The artifact must be written by the agent that owns the task; owner_id alone is not identity.
+  const artifactAgent = String(d!.artifact_agent_key || "").trim();
+  const taskAgent = String(ev.policy?.task_agent_key || "").trim();
+  checks.artifact_agent_matches = !!artifactAgent && !!taskAgent && artifactAgent === taskAgent;
+  if (!checks.artifact_agent_matches) return done("ARTIFACT_AGENT_MISMATCH");
   checks.artifact_memory_present = !!d!.memory_id;
   if (!checks.artifact_memory_present) return done("ARTIFACT_MEMORY_MISSING");
   if (d!.memory_read_error) return done("ARTIFACT_MEMORY_UNREADABLE");
@@ -277,10 +301,21 @@ export function gateOutcome(ev: DeliveryEvidence, mode: DeliveryMode, now = new 
       record: { ...decideDelivery(ev, "shadow", now), legacy_would_complete: legacyWouldComplete, enforce_decision: enforced.decision, enforce_reason_code: enforced.reason_code } as GateRecord,
     };
   }
+  if (mode === "shadow_strict") {
+    // Blocks the legacy outcome without turning on the global enforce switch.
+    // Nothing completes here unless the enforced verdict itself passed.
+    return {
+      patch: enforced.decision === "completed" ? { ...completionPatch } : {},
+      record: { ...decideDelivery(ev, "shadow_strict", now), legacy_would_complete: legacyWouldComplete, enforce_decision: enforced.decision, enforce_reason_code: enforced.reason_code } as GateRecord,
+    };
+  }
   if (enforced.decision !== "completed") return { patch: {}, record: enforced };
   return { patch: completionPatch, record: enforced };
 }
 
 export function gateModeFromEnv(value: string | null | undefined): DeliveryMode {
-  return String(value || "").trim().toLowerCase() === "enforce" ? "enforce" : "shadow";
+  const mode = String(value || "").trim().toLowerCase();
+  if (mode === "enforce") return "enforce";
+  if (mode === "shadow_strict") return "shadow_strict";
+  return "shadow";
 }

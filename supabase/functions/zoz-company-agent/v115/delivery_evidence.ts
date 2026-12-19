@@ -64,24 +64,30 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
   }
 
   // --- checkpoint -----------------------------------------------------------
+  // The proof is a per-task checkpoint row that names this task and this run.
+  // A global memory row is not evidence about any particular task.
   let checkpointSaved = false;
   let checkpointEvidence: "result" | "memory" | null = null;
   let checkpointReadError: string | null = null;
-  const checkpoint = result?.durable_memory_checkpoint;
-  if (checkpoint && checkpoint.saved === true) {
-    try {
-      const mem = await rest("zoz_pro_agent_memory?owner_id=eq." + enc(owner) +
-        "&memory_key=eq.company_operating_assistant&select=id,updated_at&limit=1");
-      const row = Array.isArray(mem) ? mem[0] : null;
-      if (row && row.id) {
-        checkpointSaved = true;
-        checkpointEvidence = "memory";
-      }
-    } catch (error) {
-      checkpointSaved = false;
-      checkpointEvidence = null;
-      checkpointReadError = error instanceof Error ? error.message : "checkpoint_read_failed";
+  let checkpointTaskId: string | null = null;
+  let checkpointRunId: string | null = null;
+  const checkpointKey = "dept_checkpoint_" + taskId;
+  try {
+    const rows = await rest("zoz_pro_agent_memory?owner_id=eq." + enc(owner) + "&memory_key=eq." + enc(checkpointKey) +
+      "&select=id,memory_key,content&limit=1");
+    const row = Array.isArray(rows) ? rows[0] : null;
+    const content = row && row.content && typeof row.content === "object" ? row.content : null;
+    if (content) {
+      checkpointTaskId = content.task_id ? String(content.task_id) : null;
+      checkpointRunId = content.run_id ? String(content.run_id) : null;
+      const intended = result?.durable_memory_checkpoint?.saved === true;
+      checkpointSaved = content.saved === true && intended;
+      checkpointEvidence = checkpointSaved ? "memory" : null;
     }
+  } catch (error) {
+    checkpointSaved = false;
+    checkpointEvidence = null;
+    checkpointReadError = error instanceof Error ? error.message : "checkpoint_read_failed";
   }
 
   // --- artifact -------------------------------------------------------------
@@ -94,7 +100,7 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
   let deliverable: DeliveryEvidence["deliverable"] = null;
   try {
     const rows = await rest("zoz_pro_artifact_history?task_id=eq." + enc(taskId) + "&owner_id=eq." + enc(owner) +
-      "&select=id,task_id,run_id,memory_id,memory_key,output_type,artifact_sha256,artifact_bytes,records,content,generated_at" +
+      "&select=id,task_id,run_id,memory_id,memory_key,agent_key,output_type,artifact_sha256,artifact_bytes,records,content,generated_at" +
       "&order=generated_at.desc&limit=5");
     const list = Array.isArray(rows) ? rows : [];
     // Prefer the row bound to the run that produced the output; never "latest wins".
@@ -142,6 +148,7 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
         artifact_task_id: row.task_id ? String(row.task_id) : null,
         artifact_run_id: row.run_id ? String(row.run_id) : null,
         output_type: row.output_type ? String(row.output_type) : null,
+        artifact_agent_key: row.agent_key ? String(row.agent_key) : null,
         expected_output_type: expectedOutputType,
         memory_id: row.memory_id ? String(row.memory_id) : null,
         memory_key: row.memory_key ? String(row.memory_key) : null,
@@ -195,6 +202,8 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
       checkpoint_saved: checkpointSaved,
       checkpoint_evidence: opts.checkpointEvidence || checkpointEvidence,
       checkpoint_read_error: checkpointReadError,
+      checkpoint_task_id: checkpointTaskId,
+      checkpoint_run_id: checkpointRunId,
       task_agent_id: taskAgentId,
       task_agent_key: taskAgentKey,
     },

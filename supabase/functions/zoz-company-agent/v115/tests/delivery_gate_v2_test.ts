@@ -6,6 +6,7 @@ import {
 } from "../delivery_gate.ts";
 import { applyDeliveryGate, collectDeliveryEvidence } from "../delivery_evidence.ts";
 import { buildDeliverableCore, deliverableMemoryKey, readTextDeliverable, writeTextDeliverable } from "../deliverable_text.ts";
+import { closeTask } from "../task_close.ts";
 
 let passed = 0;
 const failures: string[] = [];
@@ -32,6 +33,7 @@ function base(over: Partial<DeliveryEvidence> = {}): DeliveryEvidence {
     deliverable: {
       artifact_id: ART, artifact_task_id: TASK, artifact_run_id: RUN,
       output_type: "deliverable_text", expected_output_type: "deliverable_text",
+      artifact_agent_key: "finance",
       memory_id: MEM, memory_key: deliverableMemoryKey(TASK), memory_found: true,
       sha256: SHA, bytes_readable: true, recompute: "pass",
     },
@@ -41,7 +43,8 @@ function base(over: Partial<DeliveryEvidence> = {}): DeliveryEvidence {
     },
     policy: {
       approval_required: false, external_actions_authorized: false, checkpoint_saved: true,
-      checkpoint_evidence: "memory", task_agent_id: "agent-exec", task_agent_key: "finance",
+      checkpoint_evidence: "memory", checkpoint_task_id: TASK, checkpoint_run_id: RUN,
+      task_agent_id: "agent-exec", task_agent_key: "finance",
     },
     override: null,
   };
@@ -66,6 +69,10 @@ eq("policy: external actions", d(base({ policy: { ...base().policy, external_act
 eq("policy: checkpoint flag without proof", d(base({ policy: { ...base().policy, checkpoint_saved: true, checkpoint_evidence: null } })).reason_code, "CHECKPOINT_UNVERIFIED");
 eq("policy: checkpoint false", d(base({ policy: { ...base().policy, checkpoint_saved: false, checkpoint_evidence: null } })).reason_code, "CHECKPOINT_UNVERIFIED");
 eq("policy: checkpoint read failed", d(base({ policy: { ...base().policy, checkpoint_read_error: "rls" } })).reason_code, "CHECKPOINT_READ_FAILED");
+eq("policy: checkpoint belongs to another task", d(base({ policy: { ...base().policy, checkpoint_task_id: "other-task" } })).reason_code, "CHECKPOINT_TASK_MISMATCH");
+eq("policy: checkpoint names no task", d(base({ policy: { ...base().policy, checkpoint_task_id: null } })).reason_code, "CHECKPOINT_TASK_MISMATCH");
+eq("policy: checkpoint belongs to another run", d(base({ policy: { ...base().policy, checkpoint_run_id: "run-old" } })).reason_code, "CHECKPOINT_RUN_MISMATCH");
+eq("policy: checkpoint names no run", d(base({ policy: { ...base().policy, checkpoint_run_id: null } })).reason_code, "CHECKPOINT_RUN_MISMATCH");
 
 // -------------------------------------------------------------- deliverable
 eq("artifact: none", d(base({ deliverable: null })).reason_code, "NO_ARTIFACT");
@@ -76,6 +83,8 @@ eq("artifact: run mismatch", d(base({ deliverable: { ...base().deliverable!, art
 eq("artifact: run null", d(base({ deliverable: { ...base().deliverable!, artifact_run_id: null } })).reason_code, "ARTIFACT_RUN_MISMATCH");
 eq("artifact: type mismatch", d(base({ deliverable: { ...base().deliverable!, output_type: "report" } })).reason_code, "ARTIFACT_TYPE_MISMATCH");
 eq("artifact: type empty", d(base({ deliverable: { ...base().deliverable!, output_type: null, expected_output_type: null } })).reason_code, "ARTIFACT_TYPE_MISMATCH");
+eq("artifact: written by another agent", d(base({ deliverable: { ...base().deliverable!, artifact_agent_key: "research_lead" } })).reason_code, "ARTIFACT_AGENT_MISMATCH");
+eq("artifact: agent unknown", d(base({ deliverable: { ...base().deliverable!, artifact_agent_key: null } })).reason_code, "ARTIFACT_AGENT_MISMATCH");
 eq("artifact: memory id missing", d(base({ deliverable: { ...base().deliverable!, memory_id: null } })).reason_code, "ARTIFACT_MEMORY_MISSING");
 eq("artifact: memory unreadable", d(base({ deliverable: { ...base().deliverable!, memory_found: false } })).reason_code, "ARTIFACT_MEMORY_UNREADABLE");
 eq("artifact: memory read error", d(base({ deliverable: { ...base().deliverable!, memory_read_error: "rls" } })).reason_code, "ARTIFACT_MEMORY_UNREADABLE");
@@ -126,7 +135,15 @@ eq("override: short reason", d(ov({ caller_is_owner: true, reason: "short" })).r
   eq("enforce: status untouched", (enforceBlocked.patch as any).status, undefined);
   const enforcePass = gateOutcome(base(), "enforce", "2026-12-19T00:00:00Z", false);
   eq("enforce: completes on proof", (enforcePass.patch as any).status, "completed");
+  const strictBlocked = gateOutcome(base({ deliverable: null }), "shadow_strict", "2026-12-19T00:00:00Z", true);
+  eq("shadow_strict: legacy completion is blocked", Object.keys(strictBlocked.patch).length, 0);
+  eq("shadow_strict: mode recorded", strictBlocked.record.mode, "shadow_strict");
+  eq("shadow_strict: legacy outcome still recorded", strictBlocked.record.legacy_would_complete, true);
+  eq("shadow_strict: reason recorded", strictBlocked.record.enforce_reason_code, "NO_ARTIFACT");
+  const strictPass = gateOutcome(base(), "shadow_strict", "2026-12-19T00:00:00Z", false);
+  eq("shadow_strict: completes on proof", (strictPass.patch as any).status, "completed");
   eq("mode: default is shadow", gateModeFromEnv(null), "shadow");
+  eq("mode: shadow_strict opt-in", gateModeFromEnv("shadow_strict"), "shadow_strict");
   eq("mode: enforce opt-in", gateModeFromEnv("ENFORCE"), "enforce");
   eq("mode: garbage stays shadow", gateModeFromEnv("on"), "shadow");
 }
@@ -195,9 +212,10 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
   const core = buildDeliverableCore({ taskId: TASK, agentKey: "finance", text: "النص", now: "2026-12-19T00:00:00Z" });
   const sha = await sha256Hex(stableStringify(core));
   const companyRow = { id: "mem-company", memory_key: "company_operating_assistant", content: { specialty: { scope: "company" } } };
-  const memory = over.memory || [companyRow, { id: MEM, memory_key: deliverableMemoryKey(TASK), content: { specialty: { ...core, sha256: sha } } }];
+  const checkpointRow = { id: "mem-checkpoint", memory_key: "dept_checkpoint_" + TASK, content: { saved: true, task_id: TASK, run_id: RUN, memory_type: "task_checkpoint" } };
+  const memory = over.memory || [companyRow, checkpointRow, { id: MEM, memory_key: deliverableMemoryKey(TASK), content: { specialty: { ...core, sha256: sha } } }];
   const artifacts = over.artifacts || [{
-    id: ART, task_id: TASK, run_id: RUN, memory_id: MEM, memory_key: deliverableMemoryKey(TASK),
+    id: ART, task_id: TASK, run_id: RUN, memory_id: MEM, memory_key: deliverableMemoryKey(TASK), agent_key: "finance",
     output_type: "deliverable_text", artifact_sha256: sha, artifact_bytes: 10, records: 1,
     content: { ...core, sha256: sha }, generated_at: "2026-12-19T00:00:00Z",
   }];
@@ -343,22 +361,89 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
   eq("text: bad task id refused", bad.error, "invalid_task_id");
 }
 
-// =========================== wiring coverage ===========================
+// =========================== close path (behavioural) ===========================
+// These run the real closeTask: it decides, calls the gate and returns what the
+// engine would write. No text matching, no greps.
+
+async function closeFixture(over: { markdown?: string | null; checkpoint?: any; artifactAgent?: string } = {}) {
+  const core = buildDeliverableCore({ taskId: TASK, agentKey: "finance", text: over.markdown || "نص", now: "2026-12-19T00:00:00Z" });
+  const sha = await sha256Hex(stableStringify(core));
+  const store = makeStore({
+    runs: [reviewRun(), mainRun()],
+    memory: [
+      { id: "mem-company", memory_key: "company_operating_assistant", content: { specialty: { scope: "company" } } },
+      over.checkpoint === null ? null : {
+        id: "mem-checkpoint",
+        memory_key: "dept_checkpoint_" + TASK,
+        content: over.checkpoint || { saved: true, task_id: TASK, run_id: RUN, memory_type: "task_checkpoint" },
+      },
+      { id: MEM, memory_key: deliverableMemoryKey(TASK), content: { specialty: { ...core, sha256: sha } } },
+    ].filter(Boolean) as Row[],
+    artifacts: over.markdown === null ? [] : [{
+      id: ART, task_id: TASK, run_id: RUN, memory_id: MEM, memory_key: deliverableMemoryKey(TASK),
+      agent_key: over.artifactAgent || "finance", output_type: "deliverable_text",
+      artifact_sha256: sha, artifact_bytes: 10, records: 1, content: { ...core, sha256: sha },
+    }],
+  });
+  const t = task({ result: { durable_memory_checkpoint: { saved: true }, ...(over.markdown === null ? {} : { deliverable_markdown: over.markdown || "نص" }) } });
+  return { store, task: t };
+}
 {
-  const src = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
-  const gateCalls = (src.match(/applyDeliveryGate\(rest/g) || []).length;
-  eq("wiring: every close path calls the gate", gateCalls, 4);
-  eq("wiring: no autoAccepted completion left", (src.match(/autoAccepted \? "completed"/g) || []).length, 0);
-  check("wiring: P1 status follows the gate", src.includes('status: gateCompletes ? "completed" : !executionOkay ? "blocked" : "awaiting_owner"'));
-  check("wiring: P1 seeds handoffs only when the gate completes", src.includes("const handoffDispatch = gateCompletes ?"));
-  check("wiring: review run carries the score", src.includes("score: qualityReview.score,") && src.includes("required_fixes: qualityReview.required_fixes"));
-  eq("wiring: no direct completed write", (src.match(/status:\s*"completed"/g) || []).length, 0);
-  check("wiring: P1 binds the review to the producing run", src.includes("review_of_run_id: mainRunForGate?.id || null"));
-  check("wiring: P1 does not assume the checkpoint", !src.includes("checkpointSaved: true"));
-  check("wiring: a missing run id is resolved from the producing run", src.includes("const producing = list.find((r) => !(r?.metadata?.review_of_run_id)) || null;"));
-  check("wiring: P2 auto-accept goes through the gate", src.includes("legacyWouldComplete: true, now: acceptedAt"));
-  check("wiring: P3 owner accept goes through the gate", src.includes("if (decision === \"accept\") await ensureTextDeliverable(owner, task, null)"));
-  eq("wiring: text deliverable on every close path", (src.match(/await ensureTextDeliverable\(/g) || []).length >= 4, true);
+  const { store, task: t } = await closeFixture();
+  const close = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "enforce", legacyWouldComplete: true, now: "2026-12-19T00:01:00Z", executionOkay: true });
+  eq("close P1: completes on proof", close.status, "completed");
+  eq("close P1: patch carries the status", close.patch["status"], "completed");
+  eq("close P1: record says why", close.record.reason_code, "ARTIFACT_OK");
+  eq("close P1: deliverable verified, not rewritten", close.deliverable.created, false);
+  eq("close P1: bound to the producing run", close.run_id, RUN);
+}
+{
+  // no artifact, legacy would complete: shadow keeps it, shadow_strict blocks it
+  const { store, task: t } = await closeFixture({ markdown: null });
+  const shadow = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow", legacyWouldComplete: true, now: "2026-12-19T00:01:00Z", executionOkay: true });
+  eq("close shadow: legacy completion kept", shadow.status, "completed");
+  eq("close shadow: mode recorded", shadow.record.mode, "shadow");
+  const strict = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, now: "2026-12-19T00:01:00Z", executionOkay: true });
+  eq("close shadow_strict: legacy completion blocked", strict.status, "awaiting_owner");
+  eq("close shadow_strict: nothing written", Object.keys(strict.patch).length, 0);
+  eq("close shadow_strict: reason", strict.record.enforce_reason_code, "NO_ARTIFACT");
+  const enforced = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "enforce", legacyWouldComplete: true, now: "2026-12-19T00:01:00Z", executionOkay: true });
+  eq("close enforce: refuses too", enforced.status, "awaiting_owner");
+}
+{
+  // a failed department execution stays blocked, not awaiting
+  const { store, task: t } = await closeFixture({ markdown: null });
+  const close = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, executionOkay: false });
+  eq("close: failed execution is blocked", close.status, "blocked");
+}
+{
+  // owner override with no artifact completes, and is labelled as an override
+  const { store, task: t } = await closeFixture({ markdown: null });
+  const close = await closeTask({
+    rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, executionOkay: true,
+    override: { caller_is_owner: true, reason: "النص مكتمل وتم تسليمه يدويًا", scheduled: false, bulk: false, task_count: 1 },
+  });
+  eq("close P3: override completes", close.status, "completed");
+  eq("close P3: override recorded", close.record.reason_code, "OWNER_OVERRIDE_NO_ARTIFACT");
+}
+{
+  // a checkpoint row for another task blocks the close even with a valid artifact
+  const { store, task: t } = await closeFixture({ checkpoint: { saved: true, task_id: "another-task", run_id: RUN } });
+  const close = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, executionOkay: true });
+  eq("close: foreign checkpoint blocks", close.status, "awaiting_owner");
+  eq("close: foreign checkpoint reason", close.record.reason_code, "CHECKPOINT_TASK_MISMATCH");
+}
+{
+  // no checkpoint row at all blocks the close
+  const { store, task: t } = await closeFixture({ checkpoint: null });
+  const close = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, executionOkay: true });
+  eq("close: missing checkpoint blocks", close.record.reason_code, "CHECKPOINT_UNVERIFIED");
+}
+{
+  // an artifact written by another agent blocks the close
+  const { store, task: t } = await closeFixture({ artifactAgent: "research_lead" });
+  const close = await closeTask({ rest: store.rest, owner: OWNER, task: t, mode: "shadow_strict", legacyWouldComplete: true, executionOkay: true });
+  eq("close: foreign artifact agent blocks", close.record.reason_code, "ARTIFACT_AGENT_MISMATCH");
 }
 
 console.log("\n" + passed + " passed, " + failures.length + " failed");
