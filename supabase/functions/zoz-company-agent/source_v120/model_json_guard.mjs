@@ -1,0 +1,221 @@
+// Workers AI JSON path: one request shape, one validator, one bounded retry.
+//
+// Why this module exists (measured, 2026-12-19):
+//   The v119 engine sent Workers AI a plain chat request with no `response_format`.
+//   The configured model `@cf/meta/llama-3.1-8b-instruct-fp8-fast` is not in
+//   Cloudflare's JSON-mode list, and the reply came back as prose or as a broken
+//   object: production recorded `no JSON object in the reply` and
+//   `Expected ',' or '}' after property value in JSON at position 231`.
+//
+// What changes here:
+//   1. the request asks for JSON explicitly with `response_format`,
+//   2. the model is one Cloudflare documents as JSON-mode capable,
+//   3. a truncated reply is detected and retried once with more room,
+//   4. the parsed value is validated before anyone treats it as a result.
+//
+// Nothing in this module repairs a bad object into a "good" one. A reply that fails
+// validation is returned as a failure so the caller can fall through to the next
+// provider. A fallback is never counted as success.
+
+// Cloudflare documents these as JSON-mode capable (developers.cloudflare.com/
+// workers-ai/features/json-mode). The `-fp8-fast` variant used in production is not
+// on that list, which is why the model is chosen from here instead of trusted.
+export const JSON_MODE_MODELS = Object.freeze([
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/meta/llama-3-8b-instruct",
+  "@cf/meta/llama-3.1-8b-instruct",
+  "@hf/nousresearch/hermes-2-pro-mistral-7b",
+  "@hf/thebloke/deepseek-coder-6.7b-instruct-awq",
+  "@cf/deepseek-ai/deepseek-r1-distill-qwen-32b",
+]);
+
+// The default when the configured model cannot do JSON mode. The 70B model is the
+// strongest one on the list and still runs on the free Workers AI allocation.
+export const DEFAULT_JSON_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
+export const BASE_SYSTEM_PROMPT =
+  "Return one valid JSON object only. Follow the requested schema exactly. " +
+  "Do not wrap the object in a code fence, do not add a sentence before or after it, " +
+  "and escape every double quote and line break that appears inside a string value.";
+
+export function supportsJsonMode(model) {
+  return JSON_MODE_MODELS.includes(String(model || "").trim());
+}
+
+/**
+ * Pick the model to call. A model that cannot do JSON mode is replaced, and the
+ * replacement is reported so the run log shows what actually answered.
+ */
+export function resolveJsonModel(configured) {
+  const wanted = String(configured || "").trim();
+  if (wanted && supportsJsonMode(wanted)) {
+    return { model: wanted, overridden: false, configured: wanted };
+  }
+  return { model: DEFAULT_JSON_MODEL, overridden: Boolean(wanted), configured: wanted || null };
+}
+
+/** The request body sent to Workers AI. `response_format` is only sent when it is supported. */
+export function buildWorkersAiBody({ prompt, model, strictInstruction = "", strict = false, maxTokens = 4096, jsonMode = true }) {
+  const system = strict && strictInstruction ? BASE_SYSTEM_PROMPT + " " + strictInstruction : BASE_SYSTEM_PROMPT;
+  const body = {
+    messages: [
+      { role: "system", content: system },
+      { role: "user", content: String(prompt ?? "") },
+    ],
+    max_tokens: maxTokens,
+    temperature: 0.2,
+  };
+  if (jsonMode) body.response_format = { type: "json_object" };
+  return body;
+}
+
+/** The text Workers AI puts the answer in, across its response shapes. */
+export function extractWorkersAiText(data) {
+  const result = data && typeof data === "object" ? data.result : null;
+  if (!result || typeof result !== "object") return "";
+  if (typeof result.response === "string") return result.response;
+  if (typeof result.output_text === "string") return result.output_text;
+  const choice = Array.isArray(result.choices) ? result.choices[0] : null;
+  if (choice && typeof choice.message?.content === "string") return choice.message.content;
+  return "";
+}
+
+/**
+ * True when the reply stops before the object closes. Braces inside strings are
+ * ignored, so Arabic text and punctuation never look like structure.
+ */
+export function looksTruncated(raw) {
+  const text = String(raw ?? "");
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") depth--;
+  }
+  if (inString) return true;
+  return depth > 0;
+}
+
+/** A valid result is a non-empty plain object. Arrays, strings and `{}` are refused. */
+export function validateObject(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { ok: false, reason: "not_an_object" };
+  }
+  if (Object.keys(value).length === 0) return { ok: false, reason: "empty_object" };
+  return { ok: true };
+}
+
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") return AbortSignal.timeout(ms);
+  return undefined;
+}
+
+/**
+ * Call Workers AI and return a validated object, or a failure.
+ *
+ * Attempt 1: JSON mode, base system prompt.
+ * Attempt 2 (only after a bad or truncated reply): JSON mode, strict instruction,
+ *            50% more room. A model that fails twice is reported as failed.
+ *
+ * `parse` is the caller's parser (the engine passes parseModelJsonReply), so the
+ * control-character repair the engine already ships is reused instead of duplicated.
+ */
+export async function runWorkersAiJson({
+  fetchImpl,
+  url,
+  token,
+  prompt,
+  configuredModel,
+  strictInstruction = "",
+  timeoutMs = 45000,
+  maxTokens = 4096,
+  parse,
+  now = () => Date.now(),
+  iso = () => new Date().toISOString(),
+}) {
+  const chosen = resolveJsonModel(configuredModel);
+  const jsonMode = supportsJsonMode(chosen.model);
+  const attempts = [];
+  let lastReason = "cloudflare_workers_ai: no attempt was made";
+
+  for (const strict of [false, true]) {
+    const startedMs = now();
+    const startedAt = iso();
+    const body = buildWorkersAiBody({
+      prompt,
+      model: chosen.model,
+      strictInstruction,
+      strict,
+      maxTokens: strict ? Math.min(8192, Math.round(maxTokens * 1.5)) : maxTokens,
+      jsonMode,
+    });
+    let raw = "";
+    let status = 0;
+    try {
+      const response = await fetchImpl(url, {
+        method: "POST",
+        headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: timeoutSignal(timeoutMs),
+      });
+      status = response.status;
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data?.success === false) {
+        const message = String(data?.errors?.[0]?.message || data?.error || "request failed").slice(0, 260);
+        lastReason = "Cloudflare Workers AI HTTP " + status + ": " + message;
+        attempts.push({
+          n: attempts.length + 1, status, ok: false, error_code: "HTTP_" + status,
+          reason: lastReason, latency_ms: now() - startedMs, started_at: startedAt,
+          completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict,
+        });
+        // A transport or auth failure is not fixed by a second generation.
+        return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };
+      }
+      raw = extractWorkersAiText(data);
+    } catch (error) {
+      lastReason = "Cloudflare Workers AI: " + String(error instanceof Error ? error.message : error).slice(0, 320);
+      attempts.push({
+        n: attempts.length + 1, status, ok: false,
+        error_code: error?.name === "TimeoutError" ? "TIMEOUT" : "NETWORK",
+        reason: lastReason, latency_ms: now() - startedMs, started_at: startedAt,
+        completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict,
+      });
+      return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };
+    }
+
+    const truncated = looksTruncated(raw);
+    const parsed = typeof parse === "function" ? parse(raw) : { ok: false, reason: "no_parser" };
+    const shape = parsed.ok ? validateObject(parsed.value) : { ok: false, reason: parsed.reason || "invalid_json" };
+    if (parsed.ok && shape.ok) {
+      attempts.push({
+        n: attempts.length + 1, status, ok: true, error_code: null, reason: "ok",
+        latency_ms: now() - startedMs, started_at: startedAt, completed_at: iso(),
+        model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
+      });
+      return {
+        ok: true, value: parsed.value, raw, attempts,
+        model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured,
+      };
+    }
+
+    lastReason = truncated
+      ? "cloudflare_workers_ai returned a truncated JSON reply (" + raw.length + " bytes)"
+      : "cloudflare_workers_ai returned non-JSON output: " + String(shape.reason || parsed.reason || "invalid").slice(0, 200);
+    attempts.push({
+      n: attempts.length + 1, status, ok: false, error_code: truncated ? "TRUNCATED_JSON" : "BAD_JSON",
+      reason: lastReason, latency_ms: now() - startedMs, started_at: startedAt,
+      completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
+    });
+  }
+
+  return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };
+}

@@ -1,0 +1,84 @@
+# Deploy package — v120 (v119 + shadow gate + JSON-mode Workers AI)
+
+**Nothing here has been deployed.** This file describes exactly what would be uploaded,
+how it would be verified, and how it would be rolled back. It needs the owner's review
+of the diff and the test output before any deploy.
+
+## What changed against v119 (the live version)
+
+Two changes, nothing else. `index.ts` is the only file modified from v119; the other
+files in this directory are either unchanged from v119 or new/imported modules listed below.
+
+### 1. Workers AI now asks for JSON and validates it
+
+v119 sent a plain chat request and hoped for JSON:
+
+```
+fetch(.../ai/run/ + CF_MODEL, { body: { messages, max_tokens: 4096, temperature: 0.2 } })
+```
+
+with the production model `@cf/meta/llama-3.1-8b-instruct-fp8-fast`, which is **not** on
+Cloudflare's JSON-mode model list. Production recorded `no JSON object in the reply` and
+`Expected ',' or '}' after property value in JSON at position 231`.
+
+v120 sends `response_format: {type:"json_object"}`, uses a JSON-mode capable model when the
+configured one is not on that list (default `@cf/meta/llama-3.3-70b-instruct-fp8-fast`),
+detects a truncated reply and retries once with 50% more room, and refuses a reply that
+does not parse into a non-empty object. The parser is still the v119 shared
+`parseModelJsonReply`; nothing repairs a broken object into a "good" one.
+
+### 2. The delivery gate is wired in shadow mode only
+
+`delivery_gate.ts`, `delivery_evidence.ts`, `deliverable_text.ts`, `review_score.ts`,
+`task_close.ts`, `runtime_label.ts` and `workers_ai.ts` are the v115 modules, already
+covered by the 162-test suite. `index.ts` now calls `closeTaskShadow(...)` on all four
+close paths. That wrapper:
+
+* forces `mode: "shadow"` — `const DELIVERY_GATE_MODE: DeliveryMode = "shadow";` is a
+  constant; `ZOZ_DELIVERY_GATE=enforce` in the environment is recorded and ignored;
+* passes `dryRun: true`, so no artifact row and no checkpoint row is written;
+* returns the legacy patch unchanged on every path, including when the gate throws.
+
+The record is stored beside the result as `result.delivery`, so the owner can see what
+enforce *would* have decided (`enforce_decision`, `enforce_reason_code`) next to what
+actually happened (`legacy_would_complete`, `decision`).
+
+## What this build does not do
+
+No enforce mode, no `shadow_strict`, no new table, no migration, no secret change, no
+provider switch, no change to any task status rule. It cannot complete or block a task
+that v119 would not have completed or blocked.
+
+## Tests (run on this tree)
+
+```
+node --test tests/model_json_guard_test.mjs                       11 passed, 0 failed
+node --experimental-strip-types --test tests/v120_shadow_gate_test.ts  7 passed, 0 failed
+node --experimental-strip-types tests/delivery_gate_v2_test.ts   162 passed, 0 failed
+node --experimental-strip-types tests/model_path_119_test.ts      19 passed, 0 failed
+```
+
+## If it were deployed, verification would be (all read-only)
+
+1. `GET /v1/projects/{ref}/functions` → version 120, new `updated_at`, status `ACTIVE`.
+2. `GET .../functions/zoz-company-agent/body` → record SHA-256 and byte size.
+3. In that bundle: `runWorkersAiJson` present, `closeTaskShadow` present,
+   `const DELIVERY_GATE_MODE: DeliveryMode = "shadow"` present,
+   `encodeURIComponent(CF_MODEL)` absent.
+4. One cron cycle on a test task: `result.delivery.mode == "shadow"`, the task status
+   identical to what v119 would have written, and `provider_attempts` showing the
+   JSON-mode model with `json_mode: true`.
+
+## Rollback
+
+The live artifact to restore is the v119 bundle, downloaded from the API and hashed:
+
+| item | value |
+| --- | --- |
+| version | 119 |
+| bytes | 1,375,142 |
+| sha256 | `0fec5851f319a13b55a662efa624606838ce6d5d105c67f018de2bd2ccd11985` |
+| header | `ESZIP2.3` |
+| `updated_at` | 1797659217422 |
+
+Restoring means deploying those bytes again and re-downloading to confirm the hash.
