@@ -75,10 +75,16 @@ export async function writeTextDeliverable(deps: TextDeliverableDeps): Promise<T
     );
     const prior = Array.isArray(existing) ? existing[0] : null;
     if (prior && prior.artifact_sha256) {
+      // Reuse only a row that still reproduces its own hash. A stale or damaged
+      // row is never silently replaced: it is reported and the gate refuses.
+      const check = await readTextDeliverable({ rest: deps.rest, owner: deps.owner, taskId });
+      if (!check.ok || check.recompute !== "pass") {
+        return { ok: false, error: "existing_deliverable_invalid", artifact_id: String(prior.id), memory_id: prior.memory_id || null, sha256: String(prior.artifact_sha256) };
+      }
       return {
         ok: true, reused: true, artifact_id: String(prior.id), memory_id: prior.memory_id || null,
         memory_key: prior.memory_key || memoryKey, sha256: String(prior.artifact_sha256),
-        bytes: Number(prior.artifact_bytes || 0), records: Number(prior.records || 0),
+        bytes: Number(prior.artifact_bytes || 0), records: Number(prior.records || 0), verified_readback: true,
       };
     }
   } catch (_error) {

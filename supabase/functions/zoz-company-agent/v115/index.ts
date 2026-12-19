@@ -2051,12 +2051,28 @@ const DELIVERY_GATE_MODE = gateModeFromEnv(Deno.env.get("ZOZ_DELIVERY_GATE"));
 // Failure here never stops execution: the gate simply refuses completion.
 async function ensureTextDeliverable(owner, task, runId) {
   try {
+    // The deliverable must belong to the run that produced the output; when the
+    // caller has no run at hand, resolve the producing run from the database.
+    let boundRun = runId || null;
+    if (!boundRun) {
+      const rows = await rest("zoz_pro_agent_runs?owner_id=eq." + encodeURIComponent(owner) +
+        "&task_id=eq." + encodeURIComponent(String(task.id)) +
+        "&select=id,metadata&order=started_at.desc&limit=20");
+      const list = Array.isArray(rows) ? rows : [];
+      const producing = list.find((r) => !(r?.metadata?.review_of_run_id)) || null;
+      boundRun = producing?.id ? String(producing.id) : null;
+    }
     const existing = await rest("zoz_pro_artifact_history?task_id=eq." + encodeURIComponent(task.id) +
       "&owner_id=eq." + encodeURIComponent(owner) + "&output_type=eq.deliverable_text&select=id&limit=1");
-    if (Array.isArray(existing) && existing.length > 0) return;
+    if (Array.isArray(existing) && existing.length > 0) {
+      // An existing row is reused only when it still verifies; otherwise it is
+      // left untouched for review and the gate refuses the completion.
+      await readTextDeliverable({ rest, owner, taskId: task.id });
+      return;
+    }
     const text = task?.result?.deliverable_markdown;
     if (typeof text !== "string" || !text.trim()) return;
-    await writeTextDeliverable({ rest, owner, task, runId: runId || null, text });
+    await writeTextDeliverable({ rest, owner, task, runId: boundRun, text });
   } catch (_error) {}
 }
 

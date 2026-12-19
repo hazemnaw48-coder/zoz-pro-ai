@@ -70,6 +70,8 @@ export interface DeliverableSignal {
   memory_found?: boolean | null;
   /** set when the memory row named by memory_id could not be read */
   memory_read_error?: string | null;
+  /** the task the memory row belongs to, when the row says so */
+  memory_task_id?: string | null;
   /** the output type this task was supposed to produce, when known */
   expected_output_type?: string | null;
   sha256: string | null;

@@ -105,8 +105,13 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
       let source: "artifact_history" | "memory" | null = null;
       let memoryFound: boolean | null = null;
       let memoryReadError: string | null = null;
-      // The artifact must be retrievable through the memory row it names, not only
-      // through a copy stored beside it.
+      let memoryTaskId: string | null = null;
+      // The artifact's own bytes are the record of truth.
+      if (row.content && typeof row.content === "object" && Object.keys(row.content).length > 0) {
+        core = { ...row.content };
+        source = "artifact_history";
+      }
+      // Memory is a fallback only when the row it names belongs to THIS task.
       if (row.memory_id) {
         try {
           const mem = await rest("zoz_pro_agent_memory?id=eq." + enc(row.memory_id) + "&select=id,memory_key,content&limit=1");
@@ -114,17 +119,20 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
           memoryFound = !!memRow;
           const specialty = memRow?.content?.specialty;
           if (specialty && typeof specialty === "object") {
-            core = { ...specialty };
-            source = "memory";
+            memoryTaskId = specialty.task_id ? String(specialty.task_id) : null;
+            if (!core) {
+              if (memoryTaskId && memoryTaskId === taskId) {
+                core = { ...specialty };
+                source = "memory";
+              } else {
+                memoryReadError = "memory_row_belongs_to_another_task";
+              }
+            }
           }
         } catch (error) {
           memoryFound = false;
           memoryReadError = error instanceof Error ? error.message : "memory_read_failed";
         }
-      }
-      if (!core && row.content && typeof row.content === "object" && Object.keys(row.content).length > 0) {
-        core = { ...row.content };
-        source = "artifact_history";
       }
       if (core) delete core.sha256;
       const bytes = core ? stableStringify(core) : null;
@@ -139,6 +147,7 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
         memory_key: row.memory_key ? String(row.memory_key) : null,
         memory_found: memoryFound,
         memory_read_error: memoryReadError,
+        memory_task_id: memoryTaskId,
         sha256: row.artifact_sha256 ? String(row.artifact_sha256) : null,
         bytes: Number(row.artifact_bytes || 0),
         records: Number(row.records || 0),

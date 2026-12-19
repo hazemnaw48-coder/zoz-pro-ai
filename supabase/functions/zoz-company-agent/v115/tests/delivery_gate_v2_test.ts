@@ -224,6 +224,7 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
 }
 {
   const { store } = await fixtureWithArtifact({ failIf: [{ contains: "id=eq." + MEM, message: "rls denied" }] });
+  store.db.zoz_pro_artifact_history[0].content = null;
   const out = await applyDeliveryGate(store.rest, OWNER, task(), "enforce", {});
   eq("integration: memory unreadable", out.record.reason_code, "ARTIFACT_MEMORY_UNREADABLE");
 }
@@ -235,8 +236,7 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
 {
   const { store, core } = await fixtureWithArtifact();
   // tamper with the memory row only: the hash must no longer reproduce
-  const target = store.db.zoz_pro_agent_memory.find((r) => String(r.id) === MEM)!;
-  target.content = { specialty: { ...core, summary: "edited after the fact", sha256: "b".repeat(64) } };
+  store.db.zoz_pro_artifact_history[0].content = { ...core, summary: "edited after the fact", sha256: "b".repeat(64) };
   const out = await applyDeliveryGate(store.rest, OWNER, task(), "enforce", {});
   eq("integration: tampered bytes fail", out.record.reason_code, "HASH_MISMATCH");
 }
@@ -278,6 +278,23 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
   eq("integration: checkpoint not saved", out.record.reason_code, "CHECKPOINT_UNVERIFIED");
 }
 {
+  // the artifact carries its own bytes; a memory row for another task must not fail it
+  const { store, core } = await fixtureWithArtifact();
+  const target = store.db.zoz_pro_agent_memory.find((r) => String(r.id) === MEM)!;
+  target.content = { specialty: { ...core, task_id: "another-task", sha256: "c".repeat(64) } };
+  const out = await applyDeliveryGate(store.rest, OWNER, task(), "enforce", {});
+  eq("integration: own bytes win over a foreign memory row", out.record.reason_code, "ARTIFACT_OK");
+}
+{
+  // no stored bytes, and the memory row belongs to another task: unreadable, not a silent pass
+  const { store, core } = await fixtureWithArtifact();
+  store.db.zoz_pro_artifact_history[0].content = null;
+  const target = store.db.zoz_pro_agent_memory.find((r) => String(r.id) === MEM)!;
+  target.content = { specialty: { ...core, task_id: "another-task" } };
+  const out = await applyDeliveryGate(store.rest, OWNER, task(), "enforce", {});
+  eq("integration: foreign memory row cannot stand in", out.record.reason_code, "ARTIFACT_MEMORY_UNREADABLE");
+}
+{
   const { store } = await fixtureWithArtifact();
   const out = await applyDeliveryGate(store.rest, OWNER, task(), "shadow", { legacyWouldComplete: true });
   eq("integration: shadow keeps behaviour", (out.patch as any).status, "completed");
@@ -306,6 +323,10 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
   store.db.zoz_pro_agent_memory[0].content = { specialty: { ...store.db.zoz_pro_agent_memory[0].content.specialty, output: { text: "تبديل" } } };
   const back = await readTextDeliverable({ rest: store.rest, owner: OWNER, taskId: TASK });
   eq("text: tampered memory fails re-hash", back.recompute, "fail");
+  const again = await writeTextDeliverable({ rest: store.rest, owner: OWNER, task: task() as any, runId: RUN, text: "نص" });
+  eq("text: invalid row is not reused", again.ok, false);
+  eq("text: invalid row is reported", again.error, "existing_deliverable_invalid");
+  eq("text: no second row written", store.db.zoz_pro_artifact_history.length, 1);
 }
 {
   const store = makeStore({ fail: { zoz_pro_artifact_history: "boom" } });
@@ -334,6 +355,7 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
   eq("wiring: no direct completed write", (src.match(/status:\s*"completed"/g) || []).length, 0);
   check("wiring: P1 binds the review to the producing run", src.includes("review_of_run_id: mainRunForGate?.id || null"));
   check("wiring: P1 does not assume the checkpoint", !src.includes("checkpointSaved: true"));
+  check("wiring: a missing run id is resolved from the producing run", src.includes("const producing = list.find((r) => !(r?.metadata?.review_of_run_id)) || null;"));
   check("wiring: P2 auto-accept goes through the gate", src.includes("legacyWouldComplete: true, now: acceptedAt"));
   check("wiring: P3 owner accept goes through the gate", src.includes("if (decision === \"accept\") await ensureTextDeliverable(owner, task, null)"));
   eq("wiring: text deliverable on every close path", (src.match(/await ensureTextDeliverable\(/g) || []).length >= 4, true);
