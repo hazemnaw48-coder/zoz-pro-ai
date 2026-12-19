@@ -132,3 +132,25 @@ test("a reply that omits a promised key is refused", async () => {
   assert.match(out.reason, /missing_key:summary/);
   assert.equal(out.attempts.length, 2);
 });
+
+test("valid JSON with a too-short customer_result is refused, not passed", async () => {
+  const short = { summary: "ok", customer_result: "تم." };
+  const long = { summary: "ok", customer_result: "ن".repeat(260) };
+  const fetchImpl = fakeFetch([
+    { json: { success: true, result: { response: short } } },
+    { json: { success: true, result: { response: long } } },
+  ]);
+  const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse, minLengths: { customer_result: 250 } });
+  assert.equal(out.attempts[0].error_code, "SHORT_VALUE");
+  assert.match(out.attempts[0].reason, /customer_result:3\/250/);
+  assert.equal(out.ok, true, "the retry may still satisfy the contract");
+  assert.equal(fetchImpl.seen[1].body.messages[0].content.includes("at least 250 characters"), true, "the retry names the rule");
+});
+
+test("a reply that stays short after the retry fails", async () => {
+  const fetchImpl = fakeFetch([{ json: { success: true, result: { response: { summary: "ok", customer_result: "قصير" } } } }]);
+  const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse, minLengths: { customer_result: 250 } });
+  assert.equal(out.ok, false);
+  assert.equal(out.attempts.length, 2);
+  assert.equal(out.attempts[1].error_code, "SHORT_VALUE");
+});

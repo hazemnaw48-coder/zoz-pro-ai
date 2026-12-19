@@ -113,3 +113,22 @@ test("the Workers AI path goes through the JSON guard, not the raw fetch", () =>
   assert.match(source, /parseModelJsonReply/);
   assert.doesNotMatch(source, /"\/ai\/run\/" \+ encodeURIComponent/, "the encoded-model URL bug stays fixed");
 });
+
+test("shadow records the content contract beside the outcome", async () => {
+  const shortTask = { ...TASK, result: { customer_result: "قصير", deliverable_markdown: "x" } };
+  const result = await closeTaskShadow({ rest: fakeRest([]), owner: "owner-1", task: shortTask, legacyWouldComplete: true, now: NOW });
+  assert.equal(result.status, "completed", "the legacy outcome is unchanged");
+  const quality = (result.record as any).content_quality;
+  assert.equal(quality.ok, false);
+  assert.equal(quality.reason, "customer_result_too_short");
+  assert.equal(quality.customer_result_chars, 4);
+  assert.equal(quality.min_required, 250);
+});
+
+test("shadow records a long customer_result as passing the contract", async () => {
+  const longTask = { ...TASK, result: { customer_result: "ن".repeat(260), deliverable_markdown: "x" } };
+  const result = await closeTaskShadow({ rest: fakeRest([]), owner: "owner-1", task: longTask, legacyWouldComplete: true, now: NOW });
+  const quality = (result.record as any).content_quality;
+  assert.equal(quality.ok, true);
+  assert.equal(quality.customer_result_chars, 260);
+});

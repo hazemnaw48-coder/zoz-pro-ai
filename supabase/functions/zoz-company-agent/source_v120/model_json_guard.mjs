@@ -127,6 +127,17 @@ export function looksTruncated(raw) {
  * `requiredKeys` names the fields the caller's own prompt promised; a reply that omits
  * one is refused rather than handed on as a result with a hole in it.
  */
+/** Fields the contract gives a minimum length for, measured after trimming. */
+export function validateLengths(value, minLengths = {}) {
+  const short = [];
+  for (const [key, min] of Object.entries(minLengths || {})) {
+    const length = typeof value?.[key] === "string" ? value[key].trim().length : 0;
+    if (length < Number(min)) short.push(key + ":" + length + "/" + min);
+  }
+  if (short.length) return { ok: false, reason: "short_value:" + short.join(",") };
+  return { ok: true };
+}
+
 export function validateObject(value, requiredKeys = []) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { ok: false, reason: "not_an_object" };
@@ -162,6 +173,7 @@ export async function runWorkersAiJson({
   timeoutMs = 45000,
   maxTokens = 4096,
   requiredKeys = [],
+  minLengths = {},
   parse,
   now = () => Date.now(),
   iso = () => new Date().toISOString(),
@@ -174,10 +186,13 @@ export async function runWorkersAiJson({
   for (const strict of [false, true]) {
     const startedMs = now();
     const startedAt = iso();
+    const lengthNote = Object.entries(minLengths || {}).length
+      ? " " + Object.entries(minLengths).map(([key, min]) => key + " must be at least " + min + " characters of real content, not a placeholder.").join(" ")
+      : "";
     const body = buildWorkersAiBody({
       prompt,
       model: chosen.model,
-      strictInstruction,
+      strictInstruction: String(strictInstruction || "") + lengthNote,
       strict,
       maxTokens: strict ? Math.min(8192, Math.round(maxTokens * 1.5)) : maxTokens,
       jsonMode,
@@ -224,7 +239,8 @@ export async function runWorkersAiJson({
       ? { ok: true, value: direct }
       : typeof parse === "function" ? parse(raw) : { ok: false, reason: "no_parser" };
     const shape = parsed.ok ? validateObject(parsed.value, requiredKeys) : { ok: false, reason: parsed.reason || "invalid_json" };
-    if (parsed.ok && shape.ok) {
+    const lengths = parsed.ok && shape.ok ? validateLengths(parsed.value, minLengths) : { ok: false };
+    if (parsed.ok && shape.ok && lengths.ok) {
       attempts.push({
         n: attempts.length + 1, status, ok: true, error_code: null, reason: "ok",
         latency_ms: now() - startedMs, started_at: startedAt, completed_at: iso(),
@@ -237,11 +253,14 @@ export async function runWorkersAiJson({
       };
     }
 
+    const short = !truncated && parsed.ok && shape.ok && !lengths.ok;
     lastReason = truncated
       ? "cloudflare_workers_ai returned a truncated JSON reply (" + raw.length + " bytes)"
-      : "cloudflare_workers_ai returned non-JSON output: " + String(shape.reason || parsed.reason || "invalid").slice(0, 200);
+      : short
+        ? "cloudflare_workers_ai returned valid JSON that misses the content contract: " + String(lengths.reason)
+        : "cloudflare_workers_ai returned non-JSON output: " + String(shape.reason || parsed.reason || "invalid").slice(0, 200);
     attempts.push({
-      n: attempts.length + 1, status, ok: false, error_code: truncated ? "TRUNCATED_JSON" : "BAD_JSON",
+      n: attempts.length + 1, status, ok: false, error_code: truncated ? "TRUNCATED_JSON" : short ? "SHORT_VALUE" : "BAD_JSON",
       reason: lastReason, latency_ms: now() - startedMs, started_at: startedAt,
       completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
       shape: direct ? "object" : "text",

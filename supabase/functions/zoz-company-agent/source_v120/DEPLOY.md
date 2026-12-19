@@ -43,6 +43,25 @@ The record is stored beside the result as `result.delivery`, so the owner can se
 enforce *would* have decided (`enforce_decision`, `enforce_reason_code`) next to what
 actually happened (`legacy_would_complete`, `decision`).
 
+## The model, and why it is the default
+
+| model | JSON-mode list | 8 calls (2 sequential + 6 parallel) | p50 latency | customer_result |
+| --- | --- | --- | --- | --- |
+| `@cf/meta/llama-3.3-70b-instruct-fp8-fast` | yes | **8/8 valid** | 19.7 s (16.6-23.8 s) | 325-535 chars, contract met |
+| `@cf/meta/llama-3.1-8b-instruct` | yes | 2/8 valid | 4.6 s | 6 refused: under 250 chars |
+
+The 8B model is four times faster and still fails the content contract three times out of
+four, so the 70B is the default. Its 20 s median sits inside the provider's 45 s timeout
+with room for the strict retry, but a 45 s cap plus a 24 s reply leaves little slack under
+real load; that is the number to watch after any deploy.
+
+## The content contract (valid JSON is not a good result)
+
+`content_quality.mjs` measures the customer-facing answer. The guard refuses a reply whose
+`customer_result` is under 250 characters (`SHORT_VALUE`), retries once with the rule
+spelled out, and fails rather than passing a thin answer. The shadow record carries the
+measurement as `content_quality` so the owner can see it without it deciding anything.
+
 ## Deploy layout (this is the part that breaks a deploy if it is guessed)
 
 `index.ts` imports `../_shared/model-json.ts`, so the upload must keep that relationship:

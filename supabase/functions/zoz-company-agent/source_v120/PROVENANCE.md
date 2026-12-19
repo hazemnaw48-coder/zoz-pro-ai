@@ -8,14 +8,15 @@ source production runs (`source_v119`, verified byte-for-byte against the deploy
 
 | file | origin | sha256 |
 | --- | --- | --- |
-| `index.ts` | `source_v119/index.ts` + the v120 edits | `568d6efa6f69ed467538d34cb0ba314df4d9e63ef1cb7d38388c52b1f5311f4d` |
-| `model_json_guard.mjs` | new in v120 | `3d2c5f5a93b4344d8fb76745ad1620b76b2c6d59e405d59b76a9fb30c92f0959` |
-| `task_close.ts` | `v115/task_close.ts` + `dryRun` and `closeTaskShadow` | `10e1d1b0426a535d5acf9a570872e9a0a76ebe5ae74bfbca95f4e69d375cf7b7` |
+| `index.ts` | `source_v119/index.ts` + the v120 edits | `15f7d095be159a8a358a668f851783535022ecc65021fcdfd3df9cd32cf3f7df` |
+| `model_json_guard.mjs` | new in v120 | `659673f285a6cd550706eb3fa0bba1a995cc60c8e35e54caf32dde5eacf79afa` |
+| `task_close.ts` | `v115/task_close.ts` + `dryRun`, `closeTaskShadow`, `content_quality` | `dd04308efa0974d8a9fd3c0aaf8d2f8ec446b2495300593d6f644125b1c91f5b` |
 | `delivery_gate.ts` | `v115/`, unchanged | `706f336d4ef9709260c3856f2ed1652ed61eb30b82d5c5d12ea8b4906e600a3d` |
 | `delivery_evidence.ts` | `v115/`, unchanged | `6907e4bdce6f227e8057c6802a76a01316807bb81e09f3c15391a895bfb13d29` |
 | `deliverable_text.ts` | `v115/`, unchanged | `6c1f07878dde75fb33e3697ac87768fec31c3d9113206879bfaf8a78b55b64bd` |
 | `review_score.ts` | `v115/`, unchanged | `b3eaddab06e290c6f37720dfd897e7b46c1d6f9ddfb0892ceae71b4ce516164f` |
 | `runtime_label.ts` | `v115/`, unchanged | `c320ab2d27d640e45f73e2dcc77deba4125d579ba112534ef4a674666c33c9bf` |
+| `content_quality.mjs` | new in v120 | `14636bcd2bae98a4e48649db31e6b022f285c1742a03edf9a463db55bc54537b` |
 | `workers_ai.ts` | `v115/`, unchanged | `9d1b79423f5308ed98fc4cf328e0b5160415dff6e88d0a9cf97f8ecbd9f57179` |
 | `_shared/model-json.ts` | `source_v119`, unchanged | `c48f6aeb8a3bfff1e60d1a1a404cd5b432e2491501377694ca40615e865f51d6` |
 | `department_executions.ts`, `peach-*.mjs`, `skills/*` | `source_v119`, unchanged | (see `source_v119/PROVENANCE.md`) |

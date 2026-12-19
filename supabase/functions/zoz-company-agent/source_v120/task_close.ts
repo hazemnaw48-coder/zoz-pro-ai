@@ -5,6 +5,7 @@ import type { GateRecord, DeliveryMode } from "./delivery_gate.ts";
 import { applyDeliveryGate } from "./delivery_evidence.ts";
 import { buildDeliverableCore, deliverableMemoryKey, readTextDeliverable, writeTextDeliverable } from "./deliverable_text.ts";
 import { sha256Hex, stableStringify } from "./delivery_gate.ts";
+import { assessContentQuality } from "./content_quality.mjs";
 
 export type RestFn = (path: string, init?: any) => Promise<any>;
 
@@ -116,8 +117,12 @@ export async function closeTask(deps: CloseDeps): Promise<CloseResult> {
  *      outcome. On any failure the legacy patch is returned unchanged.
  */
 export async function closeTaskShadow(deps: Omit<CloseDeps, "mode">): Promise<CloseResult> {
+  // Content quality is measured here, on the result the task would save, and recorded
+  // beside the legacy outcome. It never changes what the task does.
+  const contentQuality = assessContentQuality(deps.task?.result);
   try {
-    return await closeTask({ ...deps, mode: "shadow", dryRun: true });
+    const result = await closeTask({ ...deps, mode: "shadow", dryRun: true });
+    return { ...result, record: { ...result.record, content_quality: contentQuality } as GateRecord };
   } catch (error) {
     const now = deps.now || new Date().toISOString();
     const reason = String(error instanceof Error ? error.message : error).slice(0, 200);
@@ -132,6 +137,7 @@ export async function closeTaskShadow(deps: Omit<CloseDeps, "mode">): Promise<Cl
         reason_code: "GATE_ERROR",
         gate_error: reason,
         legacy_would_complete: deps.legacyWouldComplete,
+        content_quality: contentQuality,
       } as unknown as GateRecord,
       run_id: deps.runId || null,
       deliverable: { created: false, verified: false, run_id: deps.runId || null, error: "gate_error" },

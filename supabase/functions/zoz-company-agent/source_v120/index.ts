@@ -1347,6 +1347,11 @@ async function runGemini(prompt, options = {}) {
       requiredKeys: prompt.includes("Return JSON with keys: summary") ? [
         "summary"
       ] : [],
+      // The same contract asks for a customer-safe answer of 250+ characters. A short
+      // answer is a wrong result even when the JSON is perfect.
+      minLengths: prompt.includes("Return JSON with keys: summary") ? {
+        customer_result: 250
+      } : {},
       parse: (raw)=>{
         const parsed = parseModelJsonReply(raw);
         return parsed.ok ? {
