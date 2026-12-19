@@ -43,6 +43,21 @@ The record is stored beside the result as `result.delivery`, so the owner can se
 enforce *would* have decided (`enforce_decision`, `enforce_reason_code`) next to what
 actually happened (`legacy_would_complete`, `decision`).
 
+## Deploy layout (this is the part that breaks a deploy if it is guessed)
+
+`index.ts` imports `../_shared/model-json.ts`, so the upload must keep that relationship:
+
+| file in this directory | destination in the function payload |
+| --- | --- |
+| `index.ts`, `model_json_guard.mjs`, `delivery_*.ts`, `task_close.ts`, `deliverable_text.ts`, `review_score.ts`, `runtime_label.ts`, `workers_ai.ts`, `department_executions.ts`, `peach-*.mjs`, `skills/*`, `deno.json` | `supabase/functions/zoz-company-agent/` |
+| `_shared/model-json.ts` | `supabase/functions/_shared/model-json.ts` |
+
+Uploading `_shared/model-json.ts` **inside** `zoz-company-agent/` makes the entrypoint fail
+to resolve at boot; that is exactly the class of failure v119 fixed on the import side.
+
+Checked locally: with that layout the module graph loads (the only failure in Node is
+`Deno.serve`, which is the Deno runtime, not a code error).
+
 ## What this build does not do
 
 No enforce mode, no `shadow_strict`, no new table, no migration, no secret change, no
