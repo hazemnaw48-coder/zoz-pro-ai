@@ -1323,7 +1323,7 @@ async function runGemini(prompt, options = {}) {
     ]){
       const _cfStart = Date.now(), _cfIso = new Date().toISOString();
       try {
-        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(CF_ACCOUNT_ID) + "/ai/run/" + encodeURIComponent(CF_MODEL), {
+        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(CF_ACCOUNT_ID) + "/ai/run/" + CF_MODEL, {
           method: "POST",
           headers: {
             "authorization": "Bearer " + CF_API_TOKEN,
