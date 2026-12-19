@@ -17,3 +17,10 @@ verify_jwt = false
 
 [functions.zoz-whatsapp-control]
 verify_jwt = false
+
+# Public diagnostics endpoint: it returns configuration booleans (Google client id
+# present, whether it matches the expected client, whether two tables are reachable)
+# to any caller. No panel page and no edge function calls it, so gateway verification
+# closes anonymous access without breaking a known caller.
+[functions.zoz-pro-youtube-config-check]
+verify_jwt = true
