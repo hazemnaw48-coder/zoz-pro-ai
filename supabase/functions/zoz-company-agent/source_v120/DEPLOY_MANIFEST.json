@@ -1,0 +1,125 @@
+{
+  "function": "zoz-company-agent",
+  "project": "oxyzxbkwhafzaztraowc",
+  "base_version": 119,
+  "candidate_version": 120,
+  "entrypoint": "supabase/functions/zoz-company-agent/index.ts",
+  "file_count": 19,
+  "deno_json_included": true,
+  "files": [
+    {
+      "source": "index.ts",
+      "destination": "supabase/functions/zoz-company-agent/index.ts",
+      "bytes": 275066,
+      "sha256": "15f7d095be159a8a358a668f851783535022ecc65021fcdfd3df9cd32cf3f7df"
+    },
+    {
+      "source": "model_json_guard.mjs",
+      "destination": "supabase/functions/zoz-company-agent/model_json_guard.mjs",
+      "bytes": 12171,
+      "sha256": "659673f285a6cd550706eb3fa0bba1a995cc60c8e35e54caf32dde5eacf79afa"
+    },
+    {
+      "source": "content_quality.mjs",
+      "destination": "supabase/functions/zoz-company-agent/content_quality.mjs",
+      "bytes": 1754,
+      "sha256": "14636bcd2bae98a4e48649db31e6b022f285c1742a03edf9a463db55bc54537b"
+    },
+    {
+      "source": "delivery_gate.ts",
+      "destination": "supabase/functions/zoz-company-agent/delivery_gate.ts",
+      "bytes": 15121,
+      "sha256": "706f336d4ef9709260c3856f2ed1652ed61eb30b82d5c5d12ea8b4906e600a3d"
+    },
+    {
+      "source": "delivery_evidence.ts",
+      "destination": "supabase/functions/zoz-company-agent/delivery_evidence.ts",
+      "bytes": 11182,
+      "sha256": "6907e4bdce6f227e8057c6802a76a01316807bb81e09f3c15391a895bfb13d29"
+    },
+    {
+      "source": "deliverable_text.ts",
+      "destination": "supabase/functions/zoz-company-agent/deliverable_text.ts",
+      "bytes": 9036,
+      "sha256": "6c1f07878dde75fb33e3697ac87768fec31c3d9113206879bfaf8a78b55b64bd"
+    },
+    {
+      "source": "review_score.ts",
+      "destination": "supabase/functions/zoz-company-agent/review_score.ts",
+      "bytes": 3415,
+      "sha256": "b3eaddab06e290c6f37720dfd897e7b46c1d6f9ddfb0892ceae71b4ce516164f"
+    },
+    {
+      "source": "runtime_label.ts",
+      "destination": "supabase/functions/zoz-company-agent/runtime_label.ts",
+      "bytes": 758,
+      "sha256": "c320ab2d27d640e45f73e2dcc77deba4125d579ba112534ef4a674666c33c9bf"
+    },
+    {
+      "source": "workers_ai.ts",
+      "destination": "supabase/functions/zoz-company-agent/workers_ai.ts",
+      "bytes": 969,
+      "sha256": "9d1b79423f5308ed98fc4cf328e0b5160415dff6e88d0a9cf97f8ecbd9f57179"
+    },
+    {
+      "source": "task_close.ts",
+      "destination": "supabase/functions/zoz-company-agent/task_close.ts",
+      "bytes": 7129,
+      "sha256": "dd04308efa0974d8a9fd3c0aaf8d2f8ec446b2495300593d6f644125b1c91f5b"
+    },
+    {
+      "source": "department_executions.ts",
+      "destination": "supabase/functions/zoz-company-agent/department_executions.ts",
+      "bytes": 58784,
+      "sha256": "7e7ef108c205dbcfaaa043b28b9102c099e8de1d0dcb2f7810b188e88cf0cda3"
+    },
+    {
+      "source": "peach-adapter.mjs",
+      "destination": "supabase/functions/zoz-company-agent/peach-adapter.mjs",
+      "bytes": 15216,
+      "sha256": "38986ff408c6bd1a7642ab6dd15d723ed393ff4f3389e370b7a4b4d7d943ab60"
+    },
+    {
+      "source": "peach-enforcement.mjs",
+      "destination": "supabase/functions/zoz-company-agent/peach-enforcement.mjs",
+      "bytes": 10086,
+      "sha256": "bec6d654d22e537f6fabe564c443fce57804433642602c1fe6149cf81f6d30b5"
+    },
+    {
+      "source": "skills/bindings.generated.ts",
+      "destination": "supabase/functions/zoz-company-agent/skills/bindings.generated.ts",
+      "bytes": 212916,
+      "sha256": "3ebfc3f9cd80e42a318fa0e1bff86fe082cc49b4996cf1251f44ca2969805683"
+    },
+    {
+      "source": "skills/run-guard.ts",
+      "destination": "supabase/functions/zoz-company-agent/skills/run-guard.ts",
+      "bytes": 4107,
+      "sha256": "a40c8b555b3a9144cb8eca118c8e7d2f4c5840cbaf7ef1a47a8519cff20d93e5"
+    },
+    {
+      "source": "skills/skill-candidate.ts",
+      "destination": "supabase/functions/zoz-company-agent/skills/skill-candidate.ts",
+      "bytes": 8200,
+      "sha256": "7268d60e2b2b38a00198c17584b4d0561bb0d30d6588a99428bc3b26d8aeb760"
+    },
+    {
+      "source": "skills/skill-loader.ts",
+      "destination": "supabase/functions/zoz-company-agent/skills/skill-loader.ts",
+      "bytes": 7843,
+      "sha256": "ac3aca7d4f9dc455705319475ad6b21f60bba9a04993ba113b1b95437720cbcc"
+    },
+    {
+      "source": "_shared/model-json.ts",
+      "destination": "supabase/functions/_shared/model-json.ts",
+      "bytes": 5167,
+      "sha256": "c48f6aeb8a3bfff1e60d1a1a404cd5b432e2491501377694ca40615e865f51d6"
+    },
+    {
+      "source": "../deno.json",
+      "destination": "supabase/functions/zoz-company-agent/deno.json",
+      "bytes": 31,
+      "sha256": "5335690600914ad53e9b4873a8287e0baba01902ef94eec02d01b35ca6d7b3be"
+    }
+  ]
+}
