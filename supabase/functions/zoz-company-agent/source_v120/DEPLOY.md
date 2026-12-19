@@ -118,16 +118,53 @@ node --experimental-strip-types tests/model_path_119_test.ts      19 passed, 0 f
    identical to what v119 would have written, and `provider_attempts` showing the
    JSON-mode model with `json_mode: true`.
 
-## Rollback
+## Rollback (executable)
 
-The live artifact to restore is the v119 bundle, downloaded from the API and hashed:
+**Target state to restore:** version 119 · ACTIVE · `verify_jwt` false ·
+`entrypoint_path` ending `.../user_fn_oxyzxbkwhafzaztraowc_a8c9a006-8cda-4cdd-83cf-1a94ba74eb61_119/source/supabase/functions/zoz-company-agent/index.ts` ·
+`ezbr_sha256` `86d179b06b882515f59679543f5b84b88ca529f0c285e1c3978e1ebd9f2e2017` ·
+`source_sha256` `70918dba3cca13cdcf8acab12930316ca37d74f1e4fd1d6156ebc45572a11517` ·
+bundle 1,375,142 bytes · `sha256` `0fec5851f319a13b55a662efa624606838ce6d5d105c67f018de2bd2ccd11985` · header `ESZIP2.3`.
+All five values were read from the API on 2026-12-19, not from a report.
 
-| item | value |
-| --- | --- |
-| version | 119 |
-| bytes | 1,375,142 |
-| sha256 | `0fec5851f319a13b55a662efa624606838ce6d5d105c67f018de2bd2ccd11985` |
-| header | `ESZIP2.3` |
-| `updated_at` | 1797659217422 |
+**Saved payloads (local, never uploaded):**
 
-Restoring means deploying those bytes again and re-downloading to confirm the hash.
+| file | bytes | sha256 | what it is |
+| --- | --- | --- | --- |
+| `zoz-company-agent_v119_rollback.bin` | 1,375,142 | `0fec5851…1985` | the raw `/body` bytes, `ESZIP2.3` |
+| `zoz-company-agent_v119_rollback.ezbr` | 132,884 | `757ac293e1990d3e370fd40786bd6ce960023f96a2994648242bf5ea14dc103d` | `"EZBR"` + Brotli(quality 11) of those bytes |
+
+The `.ezbr` file was built locally and checked: it decompresses to exactly 1,375,142 bytes
+whose `sha256` is `0fec5851…1985` (round-trip identical). Its Brotli stream alone hashes to
+`573cd72835a90e1f1331e06a04beb0bca913acd87fd584c6db70b56a7c4500b4`.
+**It is code-identical, not byte-identical, to the artifact Supabase stored for v119**
+(`86d179b0…`), because the platform compressed its own copy. That is why the hash-reference
+route below is the first choice.
+
+**Route A — reference the stored v119 artifact (no upload):**
+
+```
+PATCH /v1/projects/oxyzxbkwhafzaztraowc/functions/zoz-company-agent
+      ?ezbr_sha256=86d179b06b882515f59679543f5b84b88ca529f0c285e1c3978e1ebd9f2e2017
+      &source_sha256=70918dba3cca13cdcf8acab12930316ca37d74f1e4fd1d6156ebc45572a11517
+```
+
+Works only while the v119 artifact is still retained server-side. Unproven until executed.
+
+**Route B — redeploy the v119 source tree (the path that produced v119):**
+`POST /v1/projects/oxyzxbkwhafzaztraowc/functions/deploy?slug=zoz-company-agent` with the
+ten files of `source_v119` (`index.ts`, `_shared/model-json.ts`, `deno.json`, `skills/*` x4,
+`peach-*.mjs` x2, `department_executions.ts`).
+
+**Route C — last resort:** upload the saved `.ezbr` bytes and verify by the decompressed hash.
+
+**Verification after any route (read-only):**
+1. `GET /v1/projects/{ref}/functions` → `ACTIVE`, `verify_jwt` false, a **new version number**
+   (a rollback creates a new version, it does not reuse the label "119").
+2. `GET .../functions/zoz-company-agent/body` → 1,375,142 bytes and `sha256` `0fec5851…1985`.
+   If the bundler does not reproduce byte-identical output, compare modules instead:
+   `parseModelJsonReply` present, `runWorkersAiJson` and `closeTaskShadow` absent.
+3. One cron cycle on a test task: it completes exactly as v119 did and carries no
+   `result.delivery` field.
+
+No schema, table or secret changes are involved, so there is no data rollback.
