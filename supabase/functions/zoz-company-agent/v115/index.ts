@@ -11,6 +11,7 @@ import { proposeSkillCandidate, outputDigest } from "./skills/skill-candidate.ts
 import { gateModeFromEnv } from "./delivery_gate.ts";
 import { closeTask, ensureTextDeliverable, resolveProducingRunId } from "./task_close.ts";
 import { workersAiRunUrl } from "./workers_ai.ts";
+import { runtimeLabel } from "./runtime_label.ts";
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -5229,7 +5230,7 @@ Deno.serve(async (req)=>{
         departmentExecution = await executeCompanyDepartmentAction(owner, agent, task, executorContext, req, scheduledToken);
         output.requires_owner_approval = !bookBundleTask && task.approval_required === false && task.input?.external_actions_authorized !== true && !task.input?.execution && task.input?.requires_artifact_file !== true ? false : output.requires_owner_approval;
         output.execution_trace = {
-          runtime: "zoz-company-agent-v62",
+          runtime: runtimeLabel(Deno.env.get("ZOZ_BUNDLE_SHA256")),
           server_tool_evidence: executorContext.evidence || [],
           available_tools: executorContext.available_tools || [],
           unavailable_tools: executorContext.unavailable_tools || [],

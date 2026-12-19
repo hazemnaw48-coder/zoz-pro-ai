@@ -9,6 +9,7 @@ import { buildDeliverableCore, deliverableMemoryKey, readTextDeliverable, writeT
 import { closeTask } from "../task_close.ts";
 import { parseScoreFromSummary, resolveReviewScore, reviewScoreFromSummaryEnabled } from "../review_score.ts";
 import { workersAiRunUrl } from "../workers_ai.ts";
+import { runtimeLabel, UNKNOWN_RUNTIME } from "../runtime_label.ts";
 
 let passed = 0;
 const failures: string[] = [];
@@ -513,6 +514,17 @@ async function closeFixture(over: { markdown?: string | null; checkpoint?: any; 
   eq("url: query and fragment removed", workersAiRunUrl(ACCOUNT, "@cf/meta/x?y=1#z"), "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/@cf/meta/x");
   eq("url: spaces removed", workersAiRunUrl(ACCOUNT, " @cf/meta/x "), "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/@cf/meta/x");
   check("url: default model builds cleanly", workersAiRunUrl(ACCOUNT, "@cf/meta/llama-3.1-8b-fast-v2").endsWith("/ai/run/@cf/meta/llama-3.1-8b-fast-v2"));
+}
+// =========================== runtime label ===========================
+{
+  const sha = "2b4c9dab07562fd855984a2a93d7800dcfc86495c2ea126f4a5b06697323544a";
+  eq("label: derived from the bundle fingerprint", runtimeLabel(sha), "zoz-company-agent@2b4c9dab0756");
+  eq("label: unknown when the fingerprint is missing", runtimeLabel(null), UNKNOWN_RUNTIME);
+  eq("label: unknown for a malformed fingerprint", runtimeLabel("v115"), UNKNOWN_RUNTIME);
+  eq("label: unknown for a short hash", runtimeLabel("2b4c9dab"), UNKNOWN_RUNTIME);
+  eq("label: case does not matter", runtimeLabel(sha.toUpperCase()), "zoz-company-agent@2b4c9dab0756");
+  check("label: never a hand-written version", !runtimeLabel(sha).includes("-v62") && !runtimeLabel(null).includes("-v62"));
+  check("label: two different bundles never share a label", runtimeLabel(sha) !== runtimeLabel("a".repeat(64)));
 }
 console.log("\n" + passed + " passed, " + failures.length + " failed");
 if (failures.length) {
