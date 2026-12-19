@@ -1,8 +1,35 @@
-# Deploy package — v120 (v119 + shadow gate + JSON-mode Workers AI)
+# Deploy record — v120 (v119 + shadow gate + JSON-mode Workers AI)
 
-**Nothing here has been deployed.** This file describes exactly what would be uploaded,
+**Deployed 2026-12-19 06:24Z under the owner's explicit approval; verification and one cron cycle passed.** This file describes exactly what would be uploaded,
 how it would be verified, and how it would be rolled back. It needs the owner's review
 of the diff and the test output before any deploy.
+
+## Deployed record (2026-12-19 06:24Z)
+
+| item | value |
+| --- | --- |
+| request | `POST /v1/projects/oxyzxbkwhafzaztraowc/functions/deploy?slug=zoz-company-agent` -> **HTTP 201** |
+| files | 19, 658,951 bytes total, every sha256 equal to `DEPLOY_MANIFEST.json` |
+| version | **120**, `ACTIVE`, `verify_jwt` **false** |
+| `updated_at` | `1797661443630` |
+| `entrypoint_path` | `..._120/source/supabase/functions/zoz-company-agent/index.ts` |
+| `ezbr_sha256` | `ac3b45be56a555b99f6fba9f33896a096f0512336d25b82ceb010ccbb87c0c34` |
+| `source_sha256` | `bab77c786c135a0c1af81a091d9b4b391fa4a58086d7c365c8c0b953095e5d8f` |
+| bundle | 1,513,462 bytes · `sha256` `883b1ce103a639ac49acd4ed6d27152cfb8d990ecb1ce6c92c78f88f3913a43e` · header `ESZIP2.3` |
+
+Bundle checks (live bytes): `runWorkersAiJson` 5 · `closeTaskShadow` 12 · `content_quality` 7 ·
+`const DELIVERY_GATE_MODE = "shadow";` 1 · `const SHADOW_WRITES = false;` 1 ·
+`encodeURIComponent(CF_MODEL)` **0** · `const DELIVERY_GATE_MODE = gateModeFromEnv` **0**.
+
+One cron cycle (job 10, `*/15`, 06:30Z) on test task `df7117f4-0cb8-42bf-9142-abce15cfac5a`:
+
+- attempt 1: 70B, HTTP 200, valid JSON, `customer_result` 65 chars -> **SHORT_VALUE**, refused (12.8 s)
+- attempt 2 (strict, with the length rule): 70B, **succeeded** (9.2 s), `customer_result` 278 chars
+- task result: `delivery.mode="shadow"` · `decision="awaiting_owner"` · `reason_code="CHECKPOINT_UNVERIFIED"` ·
+  `enforce_decision="awaiting_owner"` · `legacy_would_complete=false` · `content_quality.ok=true` (278/250, deliverable 1,866)
+- status `awaiting_owner` - the same outcome v119 would have written
+- writes from the shadow path: **0** artifact rows, **0** checkpoint rows, **0** deliverable rows
+- task cancelled at 06:31:54Z after the cycle was recorded
 
 ## What changed against v119 (the live version)
 
