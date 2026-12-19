@@ -151,26 +151,48 @@ export async function writeTextDeliverable(deps: TextDeliverableDeps): Promise<T
   }
 }
 
-/** Load the stored deliverable and re-hash its bytes. Never throws. */
+/** Load the stored deliverable through its memory row and re-hash its bytes. Never throws. */
 export async function readTextDeliverable(input: {
   rest: RestFn;
   owner: string;
   taskId: string;
-}): Promise<{ ok: boolean; error?: string; sha256?: string | null; recompute?: "pass" | "fail" | "unavailable"; text?: string }> {
+}): Promise<{ ok: boolean; error?: string; sha256?: string | null; recompute?: "pass" | "fail" | "unavailable"; text?: string; memory_id?: string | null; task_id?: string | null; run_id?: string | null }> {
+  let rows: any = null;
   try {
-    const rows = await input.rest(
+    rows = await input.rest(
       "zoz_pro_artifact_history?task_id=eq." + encodeURIComponent(input.taskId) +
       "&owner_id=eq." + encodeURIComponent(input.owner) +
-      "&output_type=eq.deliverable_text&select=id,memory_id,artifact_sha256,content&order=generated_at.desc&limit=1"
+      "&output_type=eq.deliverable_text&select=id,task_id,run_id,memory_id,artifact_sha256,content&order=generated_at.desc&limit=1"
     );
-    const row = Array.isArray(rows) ? rows[0] : null;
-    if (!row) return { ok: false, error: "no_deliverable_row" };
-    const core: Record<string, unknown> = { ...(row.content && typeof row.content === "object" ? row.content : {}) };
-    delete core.sha256;
-    const recompute = await verifyArtifact(stableStringify(core), row.artifact_sha256);
-    const output = (core.output && typeof core.output === "object" ? (core.output as any).text : "") || "";
-    return { ok: true, sha256: row.artifact_sha256, recompute, text: String(output) };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : "deliverable_read_failed" };
+    return { ok: false, error: "deliverable_store_unreadable: " + (error instanceof Error ? error.message : "read_failed") };
   }
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row) return { ok: false, error: "no_deliverable_row" };
+
+  let core: Record<string, unknown> | null = null;
+  if (row.memory_id) {
+    try {
+      const mem = await input.rest("zoz_pro_agent_memory?id=eq." + encodeURIComponent(String(row.memory_id)) + "&select=id,content&limit=1");
+      const memRow = Array.isArray(mem) ? mem[0] : null;
+      const specialty = memRow?.content?.specialty;
+      if (specialty && typeof specialty === "object") core = { ...specialty };
+    } catch (error) {
+      return { ok: false, error: "deliverable_memory_unreadable: " + (error instanceof Error ? error.message : "read_failed"), memory_id: row.memory_id || null };
+    }
+  }
+  if (!core && row.content && typeof row.content === "object") core = { ...row.content };
+  if (!core) return { ok: false, error: "deliverable_bytes_unavailable", memory_id: row.memory_id || null };
+  delete core.sha256;
+  const recompute = await verifyArtifact(stableStringify(core), row.artifact_sha256);
+  const output = (core.output && typeof core.output === "object" ? (core.output as any).text : "") || "";
+  return {
+    ok: true,
+    sha256: row.artifact_sha256,
+    recompute,
+    text: String(output),
+    memory_id: row.memory_id || null,
+    task_id: row.task_id || null,
+    run_id: row.run_id || null,
+  };
 }

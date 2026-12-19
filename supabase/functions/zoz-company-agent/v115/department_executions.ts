@@ -1,3 +1,4 @@
+// @ts-nocheck — reconstructed from the deployed v115 ESZIP bundle (post-build JS). See RECONSTRUCTION.md.
 // Department execution adapters + dispatcher helpers for zoz-company-agent.
 //
 // Purpose (owner order 2026-12-03, updated 13:18 EET): give every registered
