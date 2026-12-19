@@ -183,16 +183,22 @@ export async function runWorkersAiJson({
   const attempts = [];
   let lastReason = "cloudflare_workers_ai: no attempt was made";
 
-  for (const strict of [false, true]) {
+  // Third pass: only after a length failure, and only once. It restates the length
+  // rule with the field that actually came back short, because a model that wrote a
+  // 90-character answer twice will not fix it from the same instruction again.
+  let expandHint = "";
+  for (let pass = 0; pass < 3; pass++) {
+    const strict = pass > 0;
+    if (pass === 2 && !expandHint) break;
     const startedMs = now();
     const startedAt = iso();
     const lengthNote = Object.entries(minLengths || {}).length
-      ? " " + Object.entries(minLengths).map(([key, min]) => key + " must be at least " + min + " characters of real content, not a placeholder.").join(" ")
+      ? " " + Object.entries(minLengths).map(([key, min]) => key + " must be at least " + min + " characters of real content, not a placeholder; write it as a complete paragraph of several full sentences and count its characters before you answer.").join(" ")
       : "";
     const body = buildWorkersAiBody({
       prompt,
       model: chosen.model,
-      strictInstruction: String(strictInstruction || "") + lengthNote,
+      strictInstruction: String(strictInstruction || "") + lengthNote + expandHint,
       strict,
       maxTokens: strict ? Math.min(8192, Math.round(maxTokens * 1.5)) : maxTokens,
       jsonMode,
@@ -265,6 +271,10 @@ export async function runWorkersAiJson({
       completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
       shape: direct ? "object" : "text",
     });
+    if (short) {
+      const need = Object.entries(minLengths || {}).map(([key, min]) => key + " at least " + min + " characters").join(" and ");
+      expandHint = " Your previous JSON was rejected for length: " + String(lengths.reason || "") + ". Rewrite the whole object and make " + need + "; write that field as a complete paragraph of several full sentences and count its characters before answering. Keep every other field.";
+    }
   }
 
   return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };

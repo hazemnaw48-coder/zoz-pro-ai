@@ -147,10 +147,21 @@ test("valid JSON with a too-short customer_result is refused, not passed", async
   assert.equal(fetchImpl.seen[1].body.messages[0].content.includes("at least 250 characters"), true, "the retry names the rule");
 });
 
-test("a reply that stays short after the retry fails", async () => {
+test("a reply that stays short after the retry fails, and the third pass names the short field", async () => {
   const fetchImpl = fakeFetch([{ json: { success: true, result: { response: { summary: "ok", customer_result: "قصير" } } } }]);
   const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse, minLengths: { customer_result: 250 } });
   assert.equal(out.ok, false);
-  assert.equal(out.attempts.length, 2);
+  // A length failure earns one extra pass that restates the rule with the field that came back short.
+  assert.equal(out.attempts.length, 3);
   assert.equal(out.attempts[1].error_code, "SHORT_VALUE");
+  assert.equal(out.attempts[2].error_code, "SHORT_VALUE");
+  assert.match(fetchImpl.seen[2].body.messages[0].content, /rejected for length: short_value:customer_result/);
+  assert.match(fetchImpl.seen[2].body.messages[0].content, /at least 250 characters/);
+});
+
+test("a missing key does not earn the extra length pass", async () => {
+  const fetchImpl = fakeFetch([{ json: { success: true, result: { response: { next_steps: ["a"] } } } }]);
+  const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse, requiredKeys: ["summary"] });
+  assert.equal(out.ok, false);
+  assert.equal(out.attempts.length, 2);
 });
