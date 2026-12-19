@@ -9,7 +9,7 @@ source production runs (`source_v119`, verified byte-for-byte against the deploy
 | file | origin | sha256 |
 | --- | --- | --- |
 | `index.ts` | `source_v119/index.ts` + the v120 edits | `b4257bad3795e4ef3562dcb789ecf999962a9f5a63d8d5276aa841530925a82b` |
-| `model_json_guard.mjs` | new in v120 | `51c0efcd49cbf167b9021c85a9c749a064770b022d616bef64a18e676da8beae` |
+| `model_json_guard.mjs` | new in v120 | `7b630bb0a8fa44cfc636dc387af18d488840321be093b7ae0afac9d4eaafaafd` |
 | `task_close.ts` | `v115/task_close.ts` + `dryRun` and `closeTaskShadow` | `10e1d1b0426a535d5acf9a570872e9a0a76ebe5ae74bfbca95f4e69d375cf7b7` |
 | `delivery_gate.ts` | `v115/`, unchanged | `706f336d4ef9709260c3856f2ed1652ed61eb30b82d5c5d12ea8b4906e600a3d` |
 | `delivery_evidence.ts` | `v115/`, unchanged | `6907e4bdce6f227e8057c6802a76a01316807bb81e09f3c15391a895bfb13d29` |

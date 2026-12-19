@@ -49,10 +49,25 @@ No enforce mode, no `shadow_strict`, no new table, no migration, no secret chang
 provider switch, no change to any task status rule. It cannot complete or block a task
 that v119 would not have completed or blocked.
 
+## Live proof of the guard (2026-12-19, isolated, read + inference only)
+
+Run against the real Workers AI endpoint with the production-shaped prompt:
+
+| case | configured model | model used | result |
+| --- | --- | --- | --- |
+| A | `@cf/meta/llama-3.1-8b-instruct-fp8-fast` (production) | `@cf/meta/llama-3.3-70b-instruct-fp8-fast` (overridden) | HTTP 200, 2.96 s, 10/10 keys, 1,822 bytes |
+| B | `@cf/meta/llama-3.1-8b-instruct` | same | HTTP 200, 2.92 s, 10/10 keys, 1,708 bytes |
+
+Both replies arrived as `result.response` **already parsed into an object**, which v119
+would have turned into `"[object Object]"`; the guard accepts the object as-is.
+Baseline control with v119's exact request shape (no `response_format`, production model)
+returned HTTP 200 with a raw newline inside a string: `Invalid control character at line 4
+column 56`. That is the defect class production recorded.
+
 ## Tests (run on this tree)
 
 ```
-node --test tests/model_json_guard_test.mjs                       11 passed, 0 failed
+node --test tests/model_json_guard_test.mjs                       12 passed, 0 failed
 node --experimental-strip-types --test tests/v120_shadow_gate_test.ts  7 passed, 0 failed
 node --experimental-strip-types tests/delivery_gate_v2_test.ts   162 passed, 0 failed
 node --experimental-strip-types tests/model_path_119_test.ts      19 passed, 0 failed

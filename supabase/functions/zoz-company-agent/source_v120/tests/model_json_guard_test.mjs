@@ -115,3 +115,12 @@ test("looksTruncated ignores braces inside strings", () => {
   assert.equal(looksTruncated("{\"text\":\"a"), true);
   assert.equal(looksTruncated("{\"a\":{\"b\":1}"), true);
 });
+
+test("an object reply is accepted as-is, never stringified to [object Object]", async () => {
+  const fetchImpl = fakeFetch([{ json: { success: true, result: { response: { summary: "ok", next_steps: ["a"] } } } }]);
+  const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse });
+  assert.equal(out.ok, true);
+  assert.deepEqual(out.value, { summary: "ok", next_steps: ["a"] });
+  assert.equal(out.attempts[0].shape, "object");
+  assert.equal(out.raw, "");
+});

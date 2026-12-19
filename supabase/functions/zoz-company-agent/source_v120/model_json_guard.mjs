@@ -81,6 +81,23 @@ export function extractWorkersAiText(data) {
 }
 
 /**
+ * What Workers AI actually returned.
+ *
+ * Measured 2026-12-19: with `response_format: {type:"json_object"}` the 70B model
+ * answers with `result.response` already parsed into an object, not a string. v119
+ * did `String(data.result.response)`, which turns that object into "[object Object]"
+ * and fails the parse — so an object reply must be recognised here, not stringified.
+ */
+export function extractWorkersAiPayload(data) {
+  const result = data && typeof data === "object" ? data.result : null;
+  if (!result || typeof result !== "object") return { object: null, text: "" };
+  if (result.response && typeof result.response === "object" && !Array.isArray(result.response)) {
+    return { object: result.response, text: "" };
+  }
+  return { object: null, text: extractWorkersAiText(data) };
+}
+
+/**
  * True when the reply stops before the object closes. Braces inside strings are
  * ignored, so Arabic text and punctuation never look like structure.
  */
@@ -159,6 +176,7 @@ export async function runWorkersAiJson({
       jsonMode,
     });
     let raw = "";
+    let direct = null;
     let status = 0;
     try {
       const response = await fetchImpl(url, {
@@ -180,7 +198,9 @@ export async function runWorkersAiJson({
         // A transport or auth failure is not fixed by a second generation.
         return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };
       }
-      raw = extractWorkersAiText(data);
+      const payload = extractWorkersAiPayload(data);
+      raw = payload.text;
+      direct = payload.object;
     } catch (error) {
       lastReason = "Cloudflare Workers AI: " + String(error instanceof Error ? error.message : error).slice(0, 320);
       attempts.push({
@@ -192,14 +212,17 @@ export async function runWorkersAiJson({
       return { ok: false, reason: lastReason, attempts, model: chosen.model, model_overridden: chosen.overridden, configured_model: chosen.configured };
     }
 
-    const truncated = looksTruncated(raw);
-    const parsed = typeof parse === "function" ? parse(raw) : { ok: false, reason: "no_parser" };
+    const truncated = direct ? false : looksTruncated(raw);
+    const parsed = direct
+      ? { ok: true, value: direct }
+      : typeof parse === "function" ? parse(raw) : { ok: false, reason: "no_parser" };
     const shape = parsed.ok ? validateObject(parsed.value) : { ok: false, reason: parsed.reason || "invalid_json" };
     if (parsed.ok && shape.ok) {
       attempts.push({
         n: attempts.length + 1, status, ok: true, error_code: null, reason: "ok",
         latency_ms: now() - startedMs, started_at: startedAt, completed_at: iso(),
         model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
+        shape: direct ? "object" : "text",
       });
       return {
         ok: true, value: parsed.value, raw, attempts,
@@ -214,6 +237,7 @@ export async function runWorkersAiJson({
       n: attempts.length + 1, status, ok: false, error_code: truncated ? "TRUNCATED_JSON" : "BAD_JSON",
       reason: lastReason, latency_ms: now() - startedMs, started_at: startedAt,
       completed_at: iso(), model: chosen.model, json_mode: jsonMode, strict, bytes: raw.length,
+      shape: direct ? "object" : "text",
     });
   }
 
