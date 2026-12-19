@@ -1906,7 +1906,10 @@ async function syncTikTokAnalyticsForAgent(ownerId: string, onlySlot?: string) {
       if (!creds?.access_token) throw new Error("رمز TikTok غير متاح لهذا الحساب في Vault.");
 
       const expiresAt = Date.parse(String(ch.token_expires_at || ""));
-      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() + 120000) {
+      // Refresh well before expiry: the scheduled worker runs every 15 minutes, so a 2-minute
+      // window is almost never hit and the token then lapses for up to one full cycle.
+      const REFRESH_AHEAD_MS = 2 * 60 * 60 * 1000; // 2 hours
+      if (!Number.isFinite(expiresAt) || expiresAt <= Date.now() + REFRESH_AHEAD_MS) {
         const app = await db("rpc/zoz_pro_tiktok_get_app_credentials", {
           method: "POST",
           body: JSON.stringify({ p_owner_id: ownerId })
