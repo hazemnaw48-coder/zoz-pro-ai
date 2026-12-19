@@ -4,11 +4,14 @@ import {
   gateOutcome, stableStringify, verifyArtifact,
   type DeliveryEvidence, type GateOutcome, type DeliveryMode,
 } from "./delivery_gate.ts";
+import { resolveReviewScore, reviewScoreFromSummaryEnabled } from "./review_score.ts";
 
 export type RestFn = (path: string, init?: any) => Promise<any>;
 
 export interface CollectOptions {
   override?: any | null;
+  /** force the review-score reader on/off; when absent the env flag decides (off by default) */
+  reviewScoreFromSummary?: boolean;
   now?: string;
   /** the run that produced the output, when the caller already knows it */
   mainRun?: any | null;
@@ -18,6 +21,15 @@ export interface CollectOptions {
 }
 
 const enc = (v: string) => encodeURIComponent(String(v || ""));
+
+/** The reader is off unless the environment asks for it by name. */
+function scoreReaderEnabled(): boolean {
+  try {
+    return reviewScoreFromSummaryEnabled(Deno.env.get("ZOZ_REVIEW_SCORE_SOURCE"));
+  } catch (_error) {
+    return false; // no env permission: stay off
+  }
+}
 
 export async function collectDeliveryEvidence(rest: RestFn, owner: string, task: any, opts: CollectOptions = {}): Promise<DeliveryEvidence> {
   const taskId = String(task?.id || "");
@@ -31,7 +43,7 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
   } else {
     try {
       const rows = await rest("zoz_pro_agent_runs?owner_id=eq." + enc(owner) + "&task_id=eq." + enc(taskId) +
-        "&select=id,agent_id,status,model_provider,model_name,finished_at,metadata&order=started_at.desc&limit=20");
+        "&select=id,agent_id,status,model_provider,model_name,finished_at,metadata,result_summary&order=started_at.desc&limit=20");
       runs = Array.isArray(rows) ? rows : [];
     } catch (error) {
       runsError = error instanceof Error ? error.message : "runs_read_failed";
@@ -174,14 +186,23 @@ export async function collectDeliveryEvidence(rest: RestFn, owner: string, task:
   let review: DeliveryEvidence["review"] = null;
   if (reviewRun) {
     const meta = reviewRun.metadata && typeof reviewRun.metadata === "object" ? reviewRun.metadata : {};
-    const rawScore = meta.score;
+    const rawScore = typeof meta.score === "number" ? meta.score : (meta.score === null || meta.score === undefined ? null : Number(meta.score));
+    // The score may also live in the run's own summary. The reader is off by
+    // default; when it is on, the source travels with the decision.
+    const resolved = resolveReviewScore({
+      metadata_score: rawScore,
+      summary: reviewRun.result_summary,
+      enabled: opts.reviewScoreFromSummary === true || scoreReaderEnabled(),
+    });
     review = {
       review_run_id: String(reviewRun.id || ""),
       review_of_run_id: meta.review_of_run_id ? String(meta.review_of_run_id) : null,
       reviewer_agent_id: reviewRun.agent_id ? String(reviewRun.agent_id) : null,
       reviewer_agent_key: meta.reviewer_agent ? String(meta.reviewer_agent) : null,
       verdict: meta.verdict ? String(meta.verdict) : null,
-      score: typeof rawScore === "number" ? rawScore : (rawScore === null || rawScore === undefined ? null : Number(rawScore)),
+      score: resolved.score,
+      score_source: resolved.source,
+      score_conflict: resolved.conflict,
       required_fixes: Array.isArray(meta.required_fixes) ? meta.required_fixes : [],
     };
   } else if (runsError) {

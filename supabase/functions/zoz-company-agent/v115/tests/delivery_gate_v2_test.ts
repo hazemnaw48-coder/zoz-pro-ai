@@ -7,6 +7,7 @@ import {
 import { applyDeliveryGate, collectDeliveryEvidence } from "../delivery_evidence.ts";
 import { buildDeliverableCore, deliverableMemoryKey, readTextDeliverable, writeTextDeliverable } from "../deliverable_text.ts";
 import { closeTask } from "../task_close.ts";
+import { parseScoreFromSummary, resolveReviewScore, reviewScoreFromSummaryEnabled } from "../review_score.ts";
 
 let passed = 0;
 const failures: string[] = [];
@@ -446,6 +447,57 @@ async function closeFixture(over: { markdown?: string | null; checkpoint?: any; 
   eq("close: foreign artifact agent blocks", close.record.reason_code, "ARTIFACT_AGENT_MISMATCH");
 }
 
+// =========================== review score reader ===========================
+{
+  const onlyMeta = resolveReviewScore({ metadata_score: 92, summary: "مراجعة: passed · 92/100", enabled: false });
+  eq("score: metadata source", onlyMeta.source, "metadata");
+  eq("score: metadata value", onlyMeta.score, 92);
+  eq("score: same value is not a conflict", onlyMeta.conflict, false);
+
+  const onlyText = resolveReviewScore({ metadata_score: null, summary: "مراجعة جودة مستقلة: passed · 98/100", enabled: false });
+  eq("score: reader off keeps today's behaviour", onlyText.score, null);
+  eq("score: reader off source is none", onlyText.source, "none");
+
+  const enabled = resolveReviewScore({ metadata_score: null, summary: "مراجعة جودة مستقلة: passed · 98/100", enabled: true });
+  eq("score: summary recovered when enabled", enabled.score, 98);
+  eq("score: summary source recorded", enabled.source, "result_summary");
+
+  const conflict = resolveReviewScore({ metadata_score: 80, summary: "passed · 98/100", enabled: true });
+  eq("score: metadata wins a conflict", conflict.score, 80);
+  eq("score: conflict recorded", conflict.conflict, true);
+  eq("score: conflict keeps metadata source", conflict.source, "metadata");
+
+  const none = resolveReviewScore({ metadata_score: null, summary: "passed · excellent work", enabled: true });
+  eq("score: prose without a number is not a score", none.score, null);
+  eq("score: prose reason", none.reason, "no_number");
+
+  const ambiguous = resolveReviewScore({ metadata_score: null, summary: "passed · 98/100 ثم 72/100", enabled: true });
+  eq("score: two different numbers are ambiguous", ambiguous.score, null);
+  eq("score: ambiguous reason", ambiguous.reason, "ambiguous");
+
+  eq("score: parser reads 98/100", parseScoreFromSummary("passed · 98/100").score, 98);
+  eq("score: parser reads score: 88", parseScoreFromSummary("score: 88").score, 88);
+  eq("score: parser rejects 150/100", parseScoreFromSummary("150/100").score, null);
+  eq("score: parser rejects empty", parseScoreFromSummary("").score, null);
+
+  eq("flag: off by default", reviewScoreFromSummaryEnabled(null), false);
+  eq("flag: off stays off", reviewScoreFromSummaryEnabled("off"), false);
+  eq("flag: on by name", reviewScoreFromSummaryEnabled("result_summary"), true);
+}
+{
+  // end to end: a review whose score lives only in the summary passes when the reader is on
+  const ev = base();
+  ev.review = { ...ev.review!, score: 98, score_source: "result_summary", score_conflict: false };
+  const out = decideDelivery(ev, "shadow", "2026-12-19T00:00:00Z");
+  eq("score: summary-sourced review passes the gate", out.reason_code, "ARTIFACT_OK");
+  eq("score: source travels with the decision", out.score_source, "result_summary");
+
+  const missing = base();
+  missing.review = { ...missing.review!, score: null, score_source: "none" };
+  const refused = decideDelivery(missing, "shadow", "2026-12-19T00:00:00Z");
+  eq("score: unreadable score still refuses", refused.reason_code, "REVIEW_SCORE_MISSING");
+  eq("score: refusal records the source", refused.score_source, "none");
+}
 console.log("\n" + passed + " passed, " + failures.length + " failed");
 if (failures.length) {
   console.log("FAILURES:\n" + failures.join("\n"));

@@ -101,6 +101,10 @@ export interface ReviewSignal {
   reviewer_agent_key?: string | null;
   verdict: string | null;
   score: number | null;
+  /** where the score was read from */
+  score_source?: "metadata" | "result_summary" | "none";
+  /** metadata and result_summary disagreed */
+  score_conflict?: boolean;
   required_fixes: string[];
   read_error?: string | null;
 }
@@ -144,6 +148,10 @@ export interface DeliveryDecision {
   checks: Record<string, boolean>;
   mode: DeliveryMode;
   decided_at: string;
+  /** where the review score came from, recorded with every decision */
+  score_source?: "metadata" | "result_summary" | "none";
+  /** metadata and the summary disagreed; metadata won */
+  score_conflict?: boolean;
 }
 
 export type GateRecord = DeliveryDecision & {
@@ -192,6 +200,8 @@ export function decideDelivery(ev: DeliveryEvidence, mode: DeliveryMode = "enfor
     checks,
     mode,
     decided_at: now,
+    score_source: ev.review?.score_source || (typeof ev.review?.score === "number" ? "metadata" : "none"),
+    score_conflict: ev.review?.score_conflict === true,
   });
 
   // 1) execution
