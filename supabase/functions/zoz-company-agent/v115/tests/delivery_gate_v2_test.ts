@@ -8,6 +8,7 @@ import { applyDeliveryGate, collectDeliveryEvidence } from "../delivery_evidence
 import { buildDeliverableCore, deliverableMemoryKey, readTextDeliverable, writeTextDeliverable } from "../deliverable_text.ts";
 import { closeTask } from "../task_close.ts";
 import { parseScoreFromSummary, resolveReviewScore, reviewScoreFromSummaryEnabled } from "../review_score.ts";
+import { workersAiRunUrl } from "../workers_ai.ts";
 
 let passed = 0;
 const failures: string[] = [];
@@ -497,6 +498,21 @@ async function closeFixture(over: { markdown?: string | null; checkpoint?: any; 
   const refused = decideDelivery(missing, "shadow", "2026-12-19T00:00:00Z");
   eq("score: unreadable score still refuses", refused.reason_code, "REVIEW_SCORE_MISSING");
   eq("score: refusal records the source", refused.score_source, "none");
+}
+// =========================== Workers AI URL ===========================
+{
+  const ACCOUNT = "6e0ed46d7751a50e2ac8cc71e7c708f2";
+  const MODEL = "@cf/meta/llama-3.1-8b-instruct-fp8-fast";
+  const url = workersAiRunUrl(ACCOUNT, MODEL);
+  eq("url: exact target", url, "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/" + MODEL);
+  check("url: model is not encoded", url.endsWith("/ai/run/@cf/meta/llama-3.1-8b-instruct-fp8-fast"), url);
+  check("url: no %2F anywhere in the model segment", !url.slice(url.indexOf("/ai/run/")).includes("%2F"), url);
+  check("url: no %40 in the model segment", !url.slice(url.indexOf("/ai/run/")).includes("%40"), url);
+  check("url: account segment stays encoded", workersAiRunUrl("acc/1", MODEL).includes("/accounts/acc%2F1/ai/run/"), workersAiRunUrl("acc/1", MODEL));
+  eq("url: leading slash trimmed", workersAiRunUrl(ACCOUNT, "/@cf/meta/x"), "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/@cf/meta/x");
+  eq("url: query and fragment removed", workersAiRunUrl(ACCOUNT, "@cf/meta/x?y=1#z"), "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/@cf/meta/x");
+  eq("url: spaces removed", workersAiRunUrl(ACCOUNT, " @cf/meta/x "), "https://api.cloudflare.com/client/v4/accounts/" + ACCOUNT + "/ai/run/@cf/meta/x");
+  check("url: default model builds cleanly", workersAiRunUrl(ACCOUNT, "@cf/meta/llama-3.1-8b-fast-v2").endsWith("/ai/run/@cf/meta/llama-3.1-8b-fast-v2"));
 }
 console.log("\n" + passed + " passed, " + failures.length + " failed");
 if (failures.length) {

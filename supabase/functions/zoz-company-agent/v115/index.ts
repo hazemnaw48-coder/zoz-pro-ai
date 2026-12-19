@@ -10,6 +10,7 @@ import { guardRun, runMetadata, blockedRunRecord } from "./skills/run-guard.ts";
 import { proposeSkillCandidate, outputDigest } from "./skills/skill-candidate.ts";
 import { gateModeFromEnv } from "./delivery_gate.ts";
 import { closeTask, ensureTextDeliverable, resolveProducingRunId } from "./task_close.ts";
+import { workersAiRunUrl } from "./workers_ai.ts";
 const URL = Deno.env.get("SUPABASE_URL") || "";
 const SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
 const ANON = Deno.env.get("SUPABASE_ANON_KEY") || "";
@@ -1326,7 +1327,7 @@ async function runGemini(prompt, options = {}) {
     ]){
       const _cfStart = Date.now(), _cfIso = new Date().toISOString();
       try {
-        const response = await fetch("https://api.cloudflare.com/client/v4/accounts/" + encodeURIComponent(CF_ACCOUNT_ID) + "/ai/run/" + encodeURIComponent(CF_MODEL), {
+        const response = await fetch(workersAiRunUrl(CF_ACCOUNT_ID, CF_MODEL), {
           method: "POST",
           headers: {
             "authorization": "Bearer " + CF_API_TOKEN,
