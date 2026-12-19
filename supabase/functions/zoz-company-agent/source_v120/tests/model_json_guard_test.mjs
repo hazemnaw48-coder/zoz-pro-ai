@@ -124,3 +124,11 @@ test("an object reply is accepted as-is, never stringified to [object Object]", 
   assert.equal(out.attempts[0].shape, "object");
   assert.equal(out.raw, "");
 });
+
+test("a reply that omits a promised key is refused", async () => {
+  const fetchImpl = fakeFetch([{ json: { success: true, result: { response: { next_steps: ["a"] } } } }]);
+  const out = await runWorkersAiJson({ fetchImpl, url: URL_OK, token: "t", prompt: "p", configuredModel: DEFAULT_JSON_MODEL, parse, requiredKeys: ["summary"] });
+  assert.equal(out.ok, false);
+  assert.match(out.reason, /missing_key:summary/);
+  assert.equal(out.attempts.length, 2);
+});

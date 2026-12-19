@@ -8,8 +8,8 @@ source production runs (`source_v119`, verified byte-for-byte against the deploy
 
 | file | origin | sha256 |
 | --- | --- | --- |
-| `index.ts` | `source_v119/index.ts` + the v120 edits | `b4257bad3795e4ef3562dcb789ecf999962a9f5a63d8d5276aa841530925a82b` |
-| `model_json_guard.mjs` | new in v120 | `7b630bb0a8fa44cfc636dc387af18d488840321be093b7ae0afac9d4eaafaafd` |
+| `index.ts` | `source_v119/index.ts` + the v120 edits | `568d6efa6f69ed467538d34cb0ba314df4d9e63ef1cb7d38388c52b1f5311f4d` |
+| `model_json_guard.mjs` | new in v120 | `3d2c5f5a93b4344d8fb76745ad1620b76b2c6d59e405d59b76a9fb30c92f0959` |
 | `task_close.ts` | `v115/task_close.ts` + `dryRun` and `closeTaskShadow` | `10e1d1b0426a535d5acf9a570872e9a0a76ebe5ae74bfbca95f4e69d375cf7b7` |
 | `delivery_gate.ts` | `v115/`, unchanged | `706f336d4ef9709260c3856f2ed1652ed61eb30b82d5c5d12ea8b4906e600a3d` |
 | `delivery_evidence.ts` | `v115/`, unchanged | `6907e4bdce6f227e8057c6802a76a01316807bb81e09f3c15391a895bfb13d29` |

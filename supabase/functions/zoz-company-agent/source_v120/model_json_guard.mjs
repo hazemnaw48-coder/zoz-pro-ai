@@ -122,12 +122,18 @@ export function looksTruncated(raw) {
   return depth > 0;
 }
 
-/** A valid result is a non-empty plain object. Arrays, strings and `{}` are refused. */
-export function validateObject(value) {
+/**
+ * A valid result is a non-empty plain object. Arrays, strings and `{}` are refused.
+ * `requiredKeys` names the fields the caller's own prompt promised; a reply that omits
+ * one is refused rather than handed on as a result with a hole in it.
+ */
+export function validateObject(value, requiredKeys = []) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     return { ok: false, reason: "not_an_object" };
   }
   if (Object.keys(value).length === 0) return { ok: false, reason: "empty_object" };
+  const missing = requiredKeys.filter((key) => !(key in value));
+  if (missing.length) return { ok: false, reason: "missing_key:" + missing.join(",") };
   return { ok: true };
 }
 
@@ -155,6 +161,7 @@ export async function runWorkersAiJson({
   strictInstruction = "",
   timeoutMs = 45000,
   maxTokens = 4096,
+  requiredKeys = [],
   parse,
   now = () => Date.now(),
   iso = () => new Date().toISOString(),
@@ -216,7 +223,7 @@ export async function runWorkersAiJson({
     const parsed = direct
       ? { ok: true, value: direct }
       : typeof parse === "function" ? parse(raw) : { ok: false, reason: "no_parser" };
-    const shape = parsed.ok ? validateObject(parsed.value) : { ok: false, reason: parsed.reason || "invalid_json" };
+    const shape = parsed.ok ? validateObject(parsed.value, requiredKeys) : { ok: false, reason: parsed.reason || "invalid_json" };
     if (parsed.ok && shape.ok) {
       attempts.push({
         n: attempts.length + 1, status, ok: true, error_code: null, reason: "ok",

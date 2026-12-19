@@ -82,7 +82,7 @@ column 56`. That is the defect class production recorded.
 ## Tests (run on this tree)
 
 ```
-node --test tests/model_json_guard_test.mjs                       12 passed, 0 failed
+node --test tests/model_json_guard_test.mjs                       13 passed, 0 failed
 node --experimental-strip-types --test tests/v120_shadow_gate_test.ts  7 passed, 0 failed
 node --experimental-strip-types tests/delivery_gate_v2_test.ts   162 passed, 0 failed
 node --experimental-strip-types tests/model_path_119_test.ts      19 passed, 0 failed

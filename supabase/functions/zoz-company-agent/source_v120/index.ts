@@ -1342,6 +1342,11 @@ async function runGemini(prompt, options = {}) {
       strictInstruction: STRICT_JSON_INSTRUCTION,
       timeoutMs: 45000,
       maxTokens: 4096,
+      // The department contract in the prompt promises these keys; a reply without them
+      // is a wrong result, not a result with a missing field.
+      requiredKeys: prompt.includes("Return JSON with keys: summary") ? [
+        "summary"
+      ] : [],
       parse: (raw)=>{
         const parsed = parseModelJsonReply(raw);
         return parsed.ok ? {
