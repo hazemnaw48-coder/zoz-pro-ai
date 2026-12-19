@@ -326,13 +326,17 @@ async function fixtureWithArtifact(over: { runs?: Row[]; artifacts?: Row[]; memo
 {
   const src = await Deno.readTextFile(new URL("../index.ts", import.meta.url));
   const gateCalls = (src.match(/applyDeliveryGate\(rest/g) || []).length;
-  eq("wiring: three close paths call the gate", gateCalls, 3);
+  eq("wiring: every close path calls the gate", gateCalls, 4);
+  eq("wiring: no autoAccepted completion left", (src.match(/autoAccepted \? "completed"/g) || []).length, 0);
+  check("wiring: P1 status follows the gate", src.includes('status: gateCompletes ? "completed" : !executionOkay ? "blocked" : "awaiting_owner"'));
+  check("wiring: P1 seeds handoffs only when the gate completes", src.includes("const handoffDispatch = gateCompletes ?"));
+  check("wiring: review run carries the score", src.includes("score: qualityReview.score,") && src.includes("required_fixes: qualityReview.required_fixes"));
   eq("wiring: no direct completed write", (src.match(/status:\s*"completed"/g) || []).length, 0);
   check("wiring: P1 binds the review to the producing run", src.includes("review_of_run_id: mainRunForGate?.id || null"));
   check("wiring: P1 does not assume the checkpoint", !src.includes("checkpointSaved: true"));
   check("wiring: P2 auto-accept goes through the gate", src.includes("legacyWouldComplete: true, now: acceptedAt"));
   check("wiring: P3 owner accept goes through the gate", src.includes("if (decision === \"accept\") await ensureTextDeliverable(owner, task, null)"));
-  eq("wiring: text deliverable on all three paths", (src.match(/await ensureTextDeliverable\(/g) || []).length >= 3, true);
+  eq("wiring: text deliverable on every close path", (src.match(/await ensureTextDeliverable\(/g) || []).length >= 4, true);
 }
 
 console.log("\n" + passed + " passed, " + failures.length + " failed");

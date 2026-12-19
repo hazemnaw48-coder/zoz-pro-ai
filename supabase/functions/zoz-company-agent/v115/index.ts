@@ -5355,12 +5355,16 @@ Deno.serve(async (req)=>{
                     route: "independent_evidence_review_v1",
                     review_of_run_id: run.id,
                     reviewer_agent: reviewerKey,
-                    verdict
+                    verdict,
+                    score: qualityReview.score,
+                    required_fixes: qualityReview.required_fixes
                   }, reviewerSkill) : {
                     route: "independent_evidence_review_v1",
                     review_of_run_id: run.id,
                     reviewer_agent: reviewerKey,
-                    verdict
+                    verdict,
+                    score: qualityReview.score,
+                    required_fixes: qualityReview.required_fixes
                   }
                 })
               });
@@ -5431,16 +5435,23 @@ Deno.serve(async (req)=>{
             reviewed_at: finalSavedAt
           };
         }
+        // P1 close path: a text-only task gets its artifact first, then the gate decides.
+        await ensureTextDeliverable(owner, task, run?.id || null);
+        const deliveryGate = await applyDeliveryGate(rest, owner, { ...task, result: output }, DELIVERY_GATE_MODE, {
+          legacyWouldComplete: autoAccepted,
+          now: finalSavedAt
+        });
+        const gateCompletes = deliveryGate.patch["status"] === "completed";
         const finalSave = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease) + "&select=id", {
           method: "PATCH",
           headers: {
             Prefer: "return=representation"
           },
           body: JSON.stringify({
-            status: autoAccepted ? "completed" : !executionOkay ? "blocked" : "awaiting_owner",
-            result: output,
-            ...autoAccepted ? {
-              completed_at: finalSavedAt,
+            status: gateCompletes ? "completed" : !executionOkay ? "blocked" : "awaiting_owner",
+            result: { ...output, delivery: deliveryGate.record },
+            ...gateCompletes ? {
+              completed_at: deliveryGate.patch["completed_at"] || finalSavedAt,
               error_message: null
             } : !executionOkay ? {
               error_message: clean(departmentExecution.error || "department_action_blocked", 300)
@@ -5505,7 +5516,7 @@ Deno.serve(async (req)=>{
             reason: clean(proposalError instanceof Error ? proposalError.message : "skill_proposal_failed", 200)
           };
         }
-        const handoffDispatch = autoAccepted ? await seedAcceptedCompanyHandoffs(owner) : {
+        const handoffDispatch = gateCompletes ? await seedAcceptedCompanyHandoffs(owner) : {
           created: 0,
           existing: 0,
           skipped: 0,
@@ -5520,8 +5531,8 @@ Deno.serve(async (req)=>{
           agent: agent.agent_key,
           reviewer: qualityReview.reviewer_agent,
           model: "gemini-3.5-flash-lite",
-          status: autoAccepted ? "completed" : !executionOkay ? "blocked" : "awaiting_owner",
-          auto_accepted_after_peer_qa: autoAccepted,
+          status: gateCompletes ? "completed" : !executionOkay ? "blocked" : "awaiting_owner",
+          auto_accepted_after_peer_qa: gateCompletes,
           shared_department_outputs: sharedContext.length,
           tool_evidence_count: Array.isArray(executorContext.evidence) ? executorContext.evidence.length : 0,
           independent_quality_review: qualityReview.status,
