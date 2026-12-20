@@ -17,3 +17,6 @@ verify_jwt = false
 
 [functions.zoz-whatsapp-control]
 verify_jwt = false
+
+[functions.zoz-agent-factory]
+verify_jwt = true
