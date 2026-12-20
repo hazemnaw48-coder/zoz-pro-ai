@@ -1,0 +1,16 @@
+{
+  // Worker identity for Workers Builds. Mirrors what `wrangler deploy` detects
+  // for this static project (repo root as the assets directory) and adds the
+  // empty `previews` block that `npx wrangler preview` requires for builds on
+  // non-production branches. See docs: /workers/previews/configuration/
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zoz-pro-ai",
+  "compatibility_date": "2026-12-19",
+  "observability": {
+    "enabled": true
+  },
+  "assets": {
+    "directory": "."
+  },
+  "previews": {}
+}
