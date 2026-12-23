@@ -18,6 +18,7 @@
         android:roundIcon="@mipmap/ic_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar"
         android:supportsRtl="true">
+        <activity android:name=".NotificationInboxActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -30,7 +31,7 @@
                 <data android:scheme="zozpro" android:host="voiceover" />
             </intent-filter>
         </activity>
-            <service
+        <service
             android:name=".FlowAutomationService"
             android:label="ZOZ App Access - Four Apps Only"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
@@ -39,6 +40,15 @@
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/zoz_flow_accessibility" />
+        </service>
+        <service
+            android:name=".WhatsAppNotificationListener"
+            android:label="ZOZ App Control - قراءة إشعارات الرسائل"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
         </service>
     </application>
 </manifest>

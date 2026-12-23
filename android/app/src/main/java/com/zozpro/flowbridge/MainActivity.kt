@@ -106,7 +106,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (isVoiceoverLink(intent)) voiceoverDeepLinkRequest.intValue++
         scheduleDeviceWorker(this)
-        setContent { AppScopeControlScreen(voiceoverDeepLinkRequest.intValue, resumeRevision.intValue) }
+        setContent { MainActivityRoot(voiceoverDeepLinkRequest.intValue, resumeRevision.intValue) }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -120,7 +120,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-private fun AppScopeControlScreen(voiceoverDeepLinkRequest: Int = 0, resumeRevision: Int = 0) {
+fun AppScopeControlScreen(voiceoverDeepLinkRequest: Int = 0, resumeRevision: Int = 0) {
     val context = LocalContext.current
     val flowPrefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     var flowAccountDraft by remember { mutableStateOf("") }
