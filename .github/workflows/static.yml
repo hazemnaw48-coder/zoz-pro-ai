@@ -47,7 +47,6 @@ on:
       - "canva-connect-v2.html"
       - "tiktok1ShjJDl7tDu6DbqXFuOmpvDQgPYBqPcZ.txt"
       - "zoz-home/**"
-      - "kadr-preview/**"
   workflow_dispatch:
 permissions:
   contents: read
@@ -97,10 +96,6 @@ jobs:
           node -e "JSON.parse(require('fs').readFileSync('_site/zoz-home/manifest.webmanifest','utf8'))"
           grep -q "مركز واحد" _site/zoz-home/index.html
           touch _site/.nojekyll
-          mkdir -p _site/kadr-preview/assets
-          cp -a kadr-preview/. _site/kadr-preview/
-          test -s _site/kadr-preview/index.html
-          test -s _site/kadr-preview/assets/avatar-640.png
           mkdir -p _site/production
           cp studio/index.html studio/style.css _site/production/
           cp studio/app.js _site/production/app.js
