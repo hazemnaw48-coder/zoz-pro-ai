@@ -67,3 +67,14 @@ jobs:
           [scriptblock]::Create($tailnet) | Out-Null
           if ($install -notmatch 'param\(') { throw 'Installer parameter declaration missing' }
           if ($tailnet -notmatch 'tailscale serve --bg 3000') { throw 'Tailnet launcher missing Tailscale Serve command' }
+
+  function-auth-matrix:
+    name: Edge function auth matrix
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run every function auth matrix with its own FN_PATH
+        run: npm run test:functions
