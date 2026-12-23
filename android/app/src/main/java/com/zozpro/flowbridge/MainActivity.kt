@@ -295,6 +295,15 @@ private fun AppScopeControlScreen(voiceoverDeepLinkRequest: Int = 0, resumeRevis
                 }
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("عارض الإشعارات المحلي (اختياري)", fontWeight = FontWeight.Bold)
+                        Text("عرض محلي فقط لإشعارات تطبيقات تختارها أنت، ومسودات ردود تنسخها وترسلها بنفسك. لا إرسال ولا ردود تلقائية ولا نقل خارج الهاتف.")
+                        OutlinedButton(onClick = {
+                            context.startActivity(Intent(context, com.zozpro.flowbridge.notif.NotificationViewerActivity::class.java))
+                        }, modifier = Modifier.fillMaxWidth()) { Text("فتح عارض الإشعارات") }
+                    }
+                }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text("BeyondMedia · TikTok Ads Manager", fontWeight = FontWeight.Bold)
                         Text("قسم الإعلانات المدفوعة مستقل عن قنوات المحتوى العضوي. يفتح ZOZ لوحة Ads Manager في Chrome لقراءة حالة الحساب. تسجيل الدخول أو رمز التحقق تنفذه أنت يدويًا داخل TikTok.")
                         Text("الوكلاء يمكنهم إعداد التقارير والمسودات عبر التكامل الرسمي بعد تفويض حساب المعلن. لن يُشغّل إعلان أو تُصرف أموال أو تُقبل اتفاقية دون موافقتك.")
