@@ -9,6 +9,7 @@ import { persistPeachProbe, runGatedPeachRead } from "./peach-enforcement.mjs";
 import { guardRun, runMetadata, blockedRunRecord } from "./skills/run-guard.ts";
 import { proposeSkillCandidate, outputDigest } from "./skills/skill-candidate.ts";
 import { gateModeFromEnv } from "./delivery_gate.ts";
+import { bookCustomerResult } from "./book_customer_result.ts";
 import { closeTask, ensureTextDeliverable, resolveProducingRunId } from "./task_close.ts";
 import { workersAiRunUrl } from "./workers_ai.ts";
 import { runtimeLabel } from "./runtime_label.ts";
@@ -1003,6 +1004,9 @@ async function generateBookInChapters(basePrompt, task, ctx) {
   const markdown = "# " + plan.book_title + "\n\n## المحتويات\n" + toc + "\n\n" + body;
   return {
     summary: "تم تأليف الكتاب على " + written.length + " أقسام (" + totalWords + " كلمة) بنداءات متتالية، مع تحقق من طول كل قسم والإجمالي قبل الإعلان.",
+    // The customer-facing answer. Without it the delivery gate's review signal refused every
+    // finished book (customer_result_chars 0 < 250) and no file was ever delivered.
+    customer_result: bookCustomerResult(plan.book_title, written.length, totalWords),
     deliverable_markdown: markdown,
     book_generation: {
       mode: "chapter_by_chapter",
@@ -5453,6 +5457,17 @@ Deno.serve(async (req)=>{
         const close = await closeTask({ rest, owner, task: { ...task, result: output }, mode: DELIVERY_GATE_MODE, runId: run?.id || null, legacyWouldComplete: autoAccepted, now: finalSavedAt, executionOkay });
         const deliveryGate = { patch: close.patch, record: close.record };
         const gateCompletes = close.status === "completed";
+        // The gate completed this task on its own evidence. Record that decision where every
+        // consumer already looks, instead of leaving a completed task with no acceptance on it
+        // (MEHWAR read only owner_review.decision and so never accepted a gate-completed task).
+        if (gateCompletes && !output.owner_review) {
+          output.owner_review = {
+            decision: "accepted",
+            decision_source: "delivery_gate",
+            reason_code: deliveryGate.record.reason_code,
+            reviewed_at: finalSavedAt
+          };
+        }
         const finalSave = await rest("zoz_pro_company_tasks?id=eq." + task.id + "&owner_id=eq." + owner + leaseGuardFilter(lease) + "&select=id", {
           method: "PATCH",
           headers: {
