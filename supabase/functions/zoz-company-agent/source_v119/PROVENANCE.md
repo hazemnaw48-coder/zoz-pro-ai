@@ -2,9 +2,13 @@
 
 This directory is a **reference copy of the deployed v115 function**, not authored
 source. It exists because the function running in production (version 116,
-`ACTIVE`) was built from a tree that is not present anywhere in this repository:
-`main`'s `index.ts` is 2,052 lines and no branch of the 166 has more than 2,160,
-while the deployed `index.ts` is 5,556 lines.
+`ACTIVE`) was built from a tree whose authored TypeScript is not present in
+this repository: `main`'s root `index.ts` is 2,052 lines, while the deployed
+`index.ts` is 5,556 lines. (Update 2026-12-31: the earlier claim that "no
+branch of the 166 has more than 2,160" is no longer accurate — reconstructed
+post-build JS trees now exist in the repository at 5,556–5,644 lines, including
+`source_v115/`, `source_v119/`, `v115/`, and branch
+`fix/mehwar-book-customer-result-20261226`. See `../PROVENANCE.production.md`.)
 
 ## Where it comes from
 
@@ -37,7 +41,7 @@ Tree fingerprint (sha256 of `file:sha256` lines, in path order):
 
 - It is **post-build JavaScript** with type annotations stripped. It is not the
   authored TypeScript, and the authored TypeScript was not found: no commit in
-  the repository history (40 commits touch this path, all ≤2,160 lines), no
+  the repository history (40 commits touch the root `index.ts` path, all ≤2,160 lines), no
   branch, no stash and no dangling commit carries it.
 - Comments and structure survive, types do not. A `deno check` of this tree needs
   `// @ts-nocheck`; that is a property of the recovery, not a code change.
